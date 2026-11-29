@@ -516,6 +516,7 @@ class MainActivity : ComponentActivity() {
                                         onChatClick = { chat -> viewModel.openChat(chat) },
                                         onDeleteChat = { chatId -> viewModel.deleteChat(chatId) },
                                         onClearChat = { chatId -> viewModel.clearChat(chatId) },
+                                        onTogglePinChat = { chatId, isPinned -> viewModel.setChatPinned(chatId, isPinned) },
                                         onProfileClick = { viewModel.navigateTo(ScreenState.PROFILE) },
                                         onNewChatClick = { viewModel.openNewChatDialog() },
                                         onManualClick = { viewModel.navigateTo(ScreenState.MANUAL) },
@@ -669,7 +670,10 @@ class MainActivity : ComponentActivity() {
                                                 { iconUrl ->
                                                     viewModel.updateGroupIcon(chat.id, iconUrl)
                                                 }
-                                            } else null
+                                            } else null,
+                                            onTogglePinChat = { isPinned ->
+                                                viewModel.setChatPinned(chat.id, isPinned)
+                                            }
                                         )
                                     } ?: run {
                                         viewModel.navigateTo(ScreenState.CHATS)

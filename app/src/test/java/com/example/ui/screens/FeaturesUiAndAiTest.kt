@@ -7,12 +7,14 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import com.example.BuildConfig
 import com.example.data.model.Channel
@@ -28,6 +30,8 @@ import com.example.data.repository.SatAiUiState
 import com.example.ui.screens.ai.SatLimitedAiScreen
 import com.example.ui.screens.channels.ChannelFeedDialog
 import com.example.ui.screens.chat.ChatDetailsScreen
+import com.example.ui.screens.chat.ChatScreen
+import com.example.ui.screens.chats.ChatListScreen
 import com.example.ui.screens.communities.CommunitiesScreen
 import com.example.ui.screens.manual.AppManualScreen
 import com.example.ui.screens.profile.ProfileScreen
@@ -36,6 +40,8 @@ import com.example.ui.theme.SATMessengerTheme
 import com.example.util.MediaAttachmentHelper
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
+import com.google.firebase.Timestamp
+import java.util.Date
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -595,5 +601,128 @@ class FeaturesUiAndAiTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("manual_card_app_permissions").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun chatListScreen_pinsImportantChatsToTop_andTogglesPinAction() {
+        val toggledEvents = mutableListOf<Pair<String, Boolean>>()
+        val olderPinnedChat = Chat(
+            id = "chat_pinned_older",
+            type = "group",
+            name = "Executive War Room",
+            memberIds = listOf("alice", "bob"),
+            lastMessageText = "Pinned briefing",
+            isPinned = true,
+            lastTimestamp = Timestamp(Date(1_000_000L))
+        )
+        val newerUnpinnedChat = Chat(
+            id = "chat_unpinned_newer",
+            type = "group",
+            name = "General Cafe",
+            memberIds = listOf("alice", "carol"),
+            lastMessageText = "Latest casual message",
+            isPinned = false,
+            lastTimestamp = Timestamp(Date(9_000_000L))
+        )
+
+        composeRule.setContent {
+            SATMessengerTheme {
+                ChatListScreen(
+                    currentUserId = "alice",
+                    userProfile = UserProfile(userId = "alice", displayName = "Alice"),
+                    // Pass unpinned chat first to verify ChatListScreen sorts pinned to top
+                    chats = listOf(newerUnpinnedChat, olderPinnedChat),
+                    directoryUsers = emptyList(),
+                    statuses = emptyList(),
+                    channels = emptyList(),
+                    communities = emptyList(),
+                    onChatClick = {},
+                    onTogglePinChat = { chatId, pin -> toggledEvents.add(chatId to pin) },
+                    onProfileClick = {},
+                    onNewChatClick = {},
+                    onManualClick = {},
+                    onPostStatus = { _, _, _ -> },
+                    onDeleteStatus = {},
+                    onMarkStatusViewed = {},
+                    onReplyToStatus = { _, _ -> },
+                    onToggleFollowChannel = {},
+                    onCreateChannel = { _, _, _, _, _, _, _ -> },
+                    onOpenChannel = {},
+                    onCreateCommunity = { _, _, _ -> },
+                    onJoinCommunity = {},
+                    onOpenUserSearch = {},
+                    onDirectMessageUser = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Verify pinned chat renders higher (smaller Y) than newer unpinned chat
+        val pinnedTop = composeRule.onNodeWithTag("chat_item_chat_pinned_older")
+            .assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot.top
+        val unpinnedTop = composeRule.onNodeWithTag("chat_item_chat_unpinned_newer")
+            .assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot.top
+        assertTrue("Pinned chat must render above unpinned chat", pinnedTop < unpinnedTop)
+        composeRule.onNodeWithTag("chat_pinned_indicator_chat_pinned_older").assertIsDisplayed()
+
+        // Tap quick pin icon on unpinned chat
+        composeRule.onNodeWithTag("pin_chat_button_chat_unpinned_newer").performClick()
+        composeRule.waitForIdle()
+        assertTrue(toggledEvents.contains("chat_unpinned_newer" to true))
+
+        // Long-press pinned chat -> verify Unpin action works
+        composeRule.onNodeWithTag("chat_item_chat_pinned_older").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("action_toggle_pin_chat").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertTrue(toggledEvents.contains("chat_pinned_older" to false))
+
+        // Filter by Pinned chip -> shows pinned chat, hides unpinned chat
+        composeRule.onNodeWithTag("filter_chip_pinned").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat_item_chat_pinned_older").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat_item_chat_unpinned_newer").assertDoesNotExist()
+    }
+
+    @Test
+    fun chatScreen_menuShowsPinOptionAndInvokesCallback() {
+        var pinnedState: Boolean? = null
+        val chat = Chat(
+            id = "chat_menu_pin",
+            type = "group",
+            name = "Incident Command",
+            memberIds = listOf("alice", "bob"),
+            isPinned = false
+        )
+
+        composeRule.setContent {
+            SATMessengerTheme {
+                ChatScreen(
+                    chat = chat,
+                    currentUserId = "alice",
+                    messages = emptyList(),
+                    registeredUsers = emptyList(),
+                    replyingTo = null,
+                    onBack = {},
+                    onSendMessage = { _, _, _ -> },
+                    onSwitchUser = {},
+                    onSetReplyingTo = {},
+                    onDeleteMessage = {},
+                    onBlockUser = { _, _ -> },
+                    onReportUser = { _, _ -> },
+                    onTogglePinChat = { pinnedState = it }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("chat_menu_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("menu_toggle_pin_chat").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(true, pinnedState)
     }
 }

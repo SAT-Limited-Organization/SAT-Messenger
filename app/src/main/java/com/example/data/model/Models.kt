@@ -119,6 +119,16 @@ data class BlockedUser(
 )
 
 @IgnoreExtraProperties
+data class ChatSession(
+    val chatId: String = "",
+    @get:PropertyName("isPinned")
+    @field:PropertyName("isPinned")
+    val isPinned: Boolean = false,
+    val pinnedAtMs: Long? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@IgnoreExtraProperties
 data class Chat(
     val id: String = "",
     val type: String = "direct", // "direct" or "group"
@@ -134,6 +144,10 @@ data class Chat(
     val lastSenderName: String? = null,
     val isTyping: Map<String, Boolean> = emptyMap(),
     val participantNames: Map<String, String> = emptyMap(),
+    @get:PropertyName("isPinned")
+    @field:PropertyName("isPinned")
+    val isPinned: Boolean = false,
+    val pinnedAtMs: Long? = null,
     @ServerTimestamp val lastTimestamp: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null

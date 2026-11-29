@@ -553,6 +553,53 @@ class SatMessengerRepositoryRuleTest : FirestoreEmulatorTestBase() {
         }
     }
 
+    @Test
+    fun setChatPinned_persistsPerUserAndSortsPinnedChatsFirst() {
+        runBlocking {
+            val aliceUid = signInTestUser(ALICE_EMAIL)
+            val bobUid = "bob_pin_${System.currentTimeMillis()}"
+            val carolUid = "carol_pin_${System.currentTimeMillis()}"
+            val chatRepo = ChatRepository(firestore)
+
+            val olderChatId = withTimeout(DEFAULT_TIMEOUT_MS) {
+                chatRepo.getOrCreateDirectChat(bobUid, "Bob Pin", "Alice").getOrThrow()
+            }
+            val newerChatId = withTimeout(DEFAULT_TIMEOUT_MS) {
+                chatRepo.getOrCreateDirectChat(carolUid, "Carol Recent", "Alice").getOrThrow()
+            }
+            withTimeout(DEFAULT_TIMEOUT_MS) {
+                chatRepo.sendMessage(newerChatId, "Alice", "Latest unpinned message").getOrThrow()
+            }
+
+            // Pin the older chat
+            val pinResult = withTimeout(DEFAULT_TIMEOUT_MS) {
+                chatRepo.setChatPinned(olderChatId, isPinned = true)
+            }
+            assertTrue("Expected setChatPinned(true) to succeed", pinResult.isSuccess)
+
+            val pinnedChats = withTimeout(FLOW_TIMEOUT_MS) {
+                chatRepo.observeUserChats(aliceUid).first { list ->
+                    list.any { it.id == olderChatId && it.isPinned } && list.any { it.id == newerChatId }
+                }
+            }
+            assertEquals(olderChatId, pinnedChats.first().id)
+            assertTrue(pinnedChats.first().isPinned)
+
+            // Unpin and confirm state updates cleanly
+            val unpinResult = withTimeout(DEFAULT_TIMEOUT_MS) {
+                chatRepo.setChatPinned(olderChatId, isPinned = false)
+            }
+            assertTrue("Expected setChatPinned(false) to succeed", unpinResult.isSuccess)
+
+            val unpinnedChats = withTimeout(FLOW_TIMEOUT_MS) {
+                chatRepo.observeUserChats(aliceUid).first { list ->
+                    list.firstOrNull { it.id == olderChatId }?.isPinned == false
+                }
+            }
+            assertTrue(unpinnedChats.none { it.id == olderChatId && it.isPinned })
+        }
+    }
+
     private companion object {
         const val ALICE_EMAIL = "alice_test@satlimited.com"
         const val BOB_EMAIL = "bob_test@satlimited.com"

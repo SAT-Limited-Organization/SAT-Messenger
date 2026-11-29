@@ -93,7 +93,15 @@ service cloud.firestore {
              (!('lastSenderId' in data) || data.lastSenderId == null || (data.lastSenderId is string && data.lastSenderId.size() <= 128)) &&
              (!('lastSenderName' in data) || data.lastSenderName == null || (data.lastSenderName is string && data.lastSenderName.size() <= 100)) &&
              (!('isTyping' in data) || data.isTyping == null || data.isTyping is map || data.isTyping is bool) &&
+             (!('isPinned' in data) || data.isPinned is bool) &&
              (!('lastTimestamp' in data) || data.lastTimestamp == null || data.lastTimestamp is timestamp) &&
+             (!('updatedAt' in data) || data.updatedAt == null || data.updatedAt is timestamp);
+    }
+
+    function isValidChatSession(data) {
+      return data.chatId is string && data.chatId.size() > 0 && data.chatId.size() <= 128 &&
+             data.isPinned is bool &&
+             (!('pinnedAtMs' in data) || data.pinnedAtMs == null || (data.pinnedAtMs is int && data.pinnedAtMs >= 0)) &&
              (!('updatedAt' in data) || data.updatedAt == null || data.updatedAt is timestamp);
     }
 
@@ -110,6 +118,7 @@ service cloud.firestore {
              (!('lastSenderId' in data) || data.lastSenderId == null || (data.lastSenderId is string && data.lastSenderId.size() <= 128)) &&
              (!('lastSenderName' in data) || data.lastSenderName == null || (data.lastSenderName is string && data.lastSenderName.size() <= 100)) &&
              (!('isTyping' in data) || data.isTyping == null || data.isTyping is map || data.isTyping is bool) &&
+             (!('isPinned' in data) || data.isPinned is bool) &&
              (!('lastTimestamp' in data) || data.lastTimestamp == null || data.lastTimestamp is timestamp) &&
              (!('updatedAt' in data) || data.updatedAt == null || data.updatedAt is timestamp);
     }
@@ -267,6 +276,32 @@ service cloud.firestore {
         allow delete: if isSignedIn() &&
                          isValidId(userId) &&
                          isValidId(contactId) &&
+                         request.auth.uid == userId;
+      }
+
+      // Per-user chat session state (pinning important chats, etc.)
+      match /chatSessions/{chatId} {
+        allow get, list: if isSignedIn() &&
+                              isValidId(userId) &&
+                              request.auth.uid == userId;
+
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(chatId) &&
+                         request.auth.uid == userId &&
+                         incoming().chatId == chatId &&
+                         isValidChatSession(incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(chatId) &&
+                         request.auth.uid == userId &&
+                         incoming().chatId == existing().chatId &&
+                         isValidChatSession(incoming());
+
+        allow delete: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(chatId) &&
                          request.auth.uid == userId;
       }
     }

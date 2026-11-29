@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.R
 import com.example.data.model.Chat
 import com.example.data.model.ChatRoom
+import com.example.data.model.ChatSession
 import com.example.data.model.Message
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -54,10 +55,36 @@ class ChatRepository(private val db: FirebaseFirestore) {
             .map { it.toObjects(ChatRoom::class.java).map { room -> room.toChat() } }
             .catch { emit(emptyList()) }
 
-        return combine(chatsFlow, roomsFlow) { directChats, groupRooms ->
-            (directChats + groupRooms).sortedByDescending {
-                it.lastTimestamp?.toDate()?.time ?: it.createdAt?.toDate()?.time ?: 0L
+        val sessionsFlow = db.collection("users").document(userId)
+            .collection("chatSessions")
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(ChatSession::class.java)
+                    .filter { it.chatId.isNotBlank() }
+                    .associateBy { it.chatId }
             }
+            .catch { emit(emptyMap()) }
+
+        return combine(chatsFlow, roomsFlow, sessionsFlow) { directChats, groupRooms, sessions ->
+            (directChats + groupRooms)
+                .map { chat ->
+                    val session = sessions[chat.id]
+                    if (session != null) {
+                        chat.copy(
+                            isPinned = session.isPinned,
+                            pinnedAtMs = session.pinnedAtMs
+                        )
+                    } else {
+                        chat
+                    }
+                }
+                .sortedWith(
+                    compareByDescending<Chat> { it.isPinned }
+                        .thenByDescending {
+                            it.lastTimestamp?.toDate()?.time ?: it.createdAt?.toDate()?.time ?: it.pinnedAtMs ?: 0L
+                        }
+                        .thenByDescending { it.pinnedAtMs ?: 0L }
+                )
         }
     }
 
@@ -410,9 +437,38 @@ class ChatRepository(private val db: FirebaseFirestore) {
                 } catch (ignored: Exception) {}
             }
             db.collection(collection).document(chatId).delete().await()
+            auth.currentUser?.uid?.let { uid ->
+                try {
+                    db.collection("users").document(uid)
+                        .collection("chatSessions").document(chatId)
+                        .delete()
+                        .await()
+                } catch (ignored: Exception) {}
+            }
             Result.success(Unit)
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setChatPinned(chatId: String, isPinned: Boolean): Result<Unit> {
+        val uid = requireUserId()
+        val path = "users/$uid/chatSessions/$chatId"
+        return try {
+            val payload = hashMapOf<String, Any?>(
+                "chatId" to chatId,
+                "isPinned" to isPinned,
+                "pinnedAtMs" to if (isPinned) System.currentTimeMillis() else null,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("users").document(uid)
+                .collection("chatSessions").document(chatId)
+                .set(payload)
+                .await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
         }
     }

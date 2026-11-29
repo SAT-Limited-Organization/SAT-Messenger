@@ -861,3 +861,50 @@ test("Profile, Group, Channel, and Community icons: authorized users can set and
     })
   );
 });
+
+test("Chat Sessions: owner can pin and unpin chats via isPinned, non-owner denied, invalid type rejected", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  // Owner Alice pins a chat session
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("chatSessions").doc("chat_1").set({
+      chatId: "chat_1",
+      isPinned: true,
+      pinnedAtMs: 1700000000000,
+      updatedAt: new Date(),
+    })
+  );
+
+  // Owner Alice unpins the chat session
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("chatSessions").doc("chat_1").set({
+      chatId: "chat_1",
+      isPinned: false,
+      pinnedAtMs: null,
+      updatedAt: new Date(),
+    })
+  );
+
+  // Non-boolean isPinned fails validation
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("chatSessions").doc("chat_1").set({
+      chatId: "chat_1",
+      isPinned: "true",
+      updatedAt: new Date(),
+    })
+  );
+
+  // Non-owner Bob cannot read or modify Alice's pinned chat sessions
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("chatSessions").doc("chat_1").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("chatSessions").doc("chat_1").set({
+      chatId: "chat_1",
+      isPinned: true,
+      updatedAt: new Date(),
+    })
+  );
+});
+

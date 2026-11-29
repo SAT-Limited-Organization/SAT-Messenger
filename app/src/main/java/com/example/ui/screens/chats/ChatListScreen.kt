@@ -40,7 +40,9 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonSearch
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -66,6 +68,7 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -78,6 +81,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -130,6 +134,7 @@ fun ChatListScreen(
     onChatClick: (Chat) -> Unit,
     onDeleteChat: ((String) -> Unit)? = null,
     onClearChat: ((String) -> Unit)? = null,
+    onTogglePinChat: ((chatId: String, isPinned: Boolean) -> Unit)? = null,
     onProfileClick: () -> Unit,
     onNewChatClick: () -> Unit,
     onManualClick: () -> Unit,
@@ -181,6 +186,7 @@ fun ChatListScreen(
     val filteredChats = remember(chats, searchQuery, directoryUsers, selectedFilter) {
         chats.filter { chat ->
             val matchesFilter = when (selectedFilter) {
+                "Pinned" -> chat.isPinned
                 "Direct" -> chat.type != "group"
                 "Group Rooms" -> chat.type == "group"
                 else -> true
@@ -202,7 +208,13 @@ fun ChatListScreen(
                     (otherUser != null && UserSearchMatcher.matches(otherUser, query)) ||
                     (chat.lastMessageText?.contains(query, ignoreCase = true) == true)
             }
-        }
+        }.sortedWith(
+            compareByDescending<Chat> { it.isPinned }
+                .thenByDescending {
+                    it.lastTimestamp?.toDate()?.time ?: it.createdAt?.toDate()?.time ?: it.pinnedAtMs ?: 0L
+                }
+                .thenByDescending { it.pinnedAtMs ?: 0L }
+        )
     }
 
     Scaffold(
@@ -435,6 +447,7 @@ fun ChatListScreen(
                         unreadCounts = unreadCounts,
                         onDeleteChat = onDeleteChat,
                         onClearChat = onClearChat,
+                        onTogglePinChat = onTogglePinChat,
                         onFilterChange = { selectedFilter = it },
                         onChatClick = onChatClick,
                         onNewChatClick = onNewChatClick,
@@ -544,6 +557,7 @@ private fun ChatsTabContent(
     unreadCounts: Map<String, Int> = emptyMap(),
     onDeleteChat: ((String) -> Unit)? = null,
     onClearChat: ((String) -> Unit)? = null,
+    onTogglePinChat: ((chatId: String, isPinned: Boolean) -> Unit)? = null,
     onFilterChange: (String) -> Unit,
     onChatClick: (Chat) -> Unit,
     onNewChatClick: () -> Unit,
@@ -611,6 +625,7 @@ private fun ChatsTabContent(
         }
         val directCount = remember(chats) { chats.count { it.type != "group" } }
         val groupCount = remember(chats) { chats.count { it.type == "group" } }
+        val pinnedCount = remember(chats) { chats.count { it.isPinned } }
 
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -627,6 +642,21 @@ private fun ChatsTabContent(
                         selectedLabelColor = Color.White
                     ),
                     modifier = Modifier.testTag("filter_chip_all")
+                )
+            }
+            item {
+                FilterChip(
+                    selected = selectedFilter == "Pinned",
+                    onClick = { onFilterChange("Pinned") },
+                    leadingIcon = {
+                        Icon(imageVector = Icons.Default.PushPin, contentDescription = null, modifier = Modifier.size(16.dp))
+                    },
+                    label = { Text("Pinned ($pinnedCount)") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = SatElectricBlue,
+                        selectedLabelColor = Color.White
+                    ),
+                    modifier = Modifier.testTag("filter_chip_pinned")
                 )
             }
             item {
@@ -736,13 +766,15 @@ private fun ChatsTabContent(
                 EmptyStateView(
                     icon = Icons.Default.ChatBubbleOutline,
                     title = if (searchQuery.isNotBlank()) "No Matching Chats"
+                    else if (selectedFilter == "Pinned") "No Pinned Chats"
                     else if (selectedFilter == "Group Rooms") "No Group Rooms Yet"
                     else "No Conversations Yet",
                     message = if (searchQuery.isNotBlank()) "Try searching by colleague name, email address, or phone number."
+                    else if (selectedFilter == "Pinned") "Long-press any chat or tap its pin icon to keep important conversations at the top."
                     else if (selectedFilter == "Group Rooms") "Create a departmental group room in 'chatRooms' by tapping '+'."
                     else "Connect with your SAT Limited team members. Tap the '+' button below to start a direct message or create a group room.",
-                    actionLabel = if (searchQuery.isBlank()) "Start Conversation" else null,
-                    onAction = if (searchQuery.isBlank()) onNewChatClick else null,
+                    actionLabel = if (searchQuery.isBlank() && selectedFilter != "Pinned") "Start Conversation" else null,
+                    onAction = if (searchQuery.isBlank() && selectedFilter != "Pinned") onNewChatClick else null,
                     modifier = Modifier.align(Alignment.Center)
                 )
             } else {
@@ -785,6 +817,9 @@ private fun ChatsTabContent(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .background(
+                                    if (chat.isPinned) SatElectricBlue.copy(alpha = 0.06f) else Color.Transparent
+                                )
                                 .combinedClickable(
                                     onClick = { onChatClick(chat) },
                                     onLongClick = { selectedChatForActions = chat }
@@ -820,7 +855,8 @@ private fun ChatsTabContent(
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
                                         )
                                         if (otherUsernameHandle != null && otherUsernameHandle != "@$title") {
                                             Spacer(modifier = Modifier.width(6.dp))
@@ -848,6 +884,37 @@ private fun ChatsTabContent(
                                                 color = SatTeal,
                                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                             )
+                                        }
+                                    }
+
+                                    if (chat.isPinned) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = SatElectricBlue.copy(alpha = 0.14f),
+                                            modifier = Modifier
+                                                .padding(end = 6.dp)
+                                                .semantics(mergeDescendants = true) {}
+                                                .testTag("chat_pinned_indicator_${chat.id}")
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.PushPin,
+                                                    contentDescription = stringResource(R.string.chat_pinned_badge),
+                                                    tint = SatElectricBlue,
+                                                    modifier = Modifier.size(11.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(3.dp))
+                                                Text(
+                                                    text = stringResource(R.string.chat_pinned_badge),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = SatElectricBlue
+                                                )
+                                            }
                                         }
                                     }
 
@@ -911,6 +978,32 @@ private fun ChatsTabContent(
                                             }
                                         }
                                     }
+
+                                    if (onTogglePinChat != null) {
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        IconButton(
+                                            onClick = { onTogglePinChat(chat.id, !chat.isPinned) },
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("pin_chat_button_${chat.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = if (chat.isPinned) Icons.Default.PushPin else Icons.Outlined.PushPin,
+                                                contentDescription = if (chat.isPinned) {
+                                                    stringResource(R.string.chat_unpin)
+                                                } else {
+                                                    stringResource(R.string.chat_pin_to_top)
+                                                },
+                                                tint = if (chat.isPinned) {
+                                                    SatElectricBlue
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                                                },
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -946,6 +1039,33 @@ private fun ChatsTabContent(
                         modifier = Modifier.fillMaxWidth().testTag("action_open_chat")
                     ) {
                         Text("Open Conversation", modifier = Modifier.fillMaxWidth())
+                    }
+                    if (onTogglePinChat != null) {
+                        TextButton(
+                            onClick = {
+                                val c = targetChat
+                                selectedChatForActions = null
+                                onTogglePinChat(c.id, !c.isPinned)
+                            },
+                            modifier = Modifier.fillMaxWidth().testTag("action_toggle_pin_chat")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PushPin,
+                                contentDescription = null,
+                                tint = SatElectricBlue,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (targetChat.isPinned) {
+                                    stringResource(R.string.chat_unpin)
+                                } else {
+                                    stringResource(R.string.chat_pin_to_top)
+                                },
+                                color = SatElectricBlue,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     }
                     if (onClearChat != null) {
                         TextButton(

@@ -83,6 +83,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Report
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Videocam
@@ -214,6 +215,7 @@ fun ChatScreen(
     onShareGroupInvite: (() -> Unit)? = null,
     onToggleGroupAdmin: ((targetUserId: String, makeAdmin: Boolean) -> Unit)? = null,
     onUpdateGroupIcon: ((String?) -> Unit)? = null,
+    onTogglePinChat: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
@@ -621,6 +623,20 @@ fun ChatScreen(
                                 },
                                 modifier = Modifier.testTag("menu_chat_details")
                             )
+
+                            if (onTogglePinChat != null) {
+                                DropdownMenuItem(
+                                    text = { Text(if (chat.isPinned) "Unpin Chat" else "Pin Chat to Top") },
+                                    leadingIcon = {
+                                        Icon(imageVector = Icons.Default.PushPin, contentDescription = null, tint = SatElectricBlue)
+                                    },
+                                    onClick = {
+                                        showMenu = false
+                                        onTogglePinChat(!chat.isPinned)
+                                    },
+                                    modifier = Modifier.testTag("menu_toggle_pin_chat")
+                                )
+                            }
 
                             if (isGroup && onShareGroupInvite != null) {
                                 DropdownMenuItem(

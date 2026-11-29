@@ -368,16 +368,18 @@ private val MANUAL_SECTIONS = listOf(
     ManualSection(
         id = "chat_management_and_badges",
         category = "Chat Management",
-        title = "Clearing History & Deleting Chats",
+        title = "Pinning Important Chats, Clearing & Deleting",
         icon = Icons.Default.DeleteSweep,
         badge = "Controls",
-        summary = "Long-press conversations to clear message history or delete chats cleanly.",
+        summary = "Pin important direct or group conversations to the top of your dashboard, clear history, or delete chats.",
         steps = listOf(
+            "Tap the Pin icon on any chat row (or long-press a conversation > 'Pin Chat to Top', or open the ⋮ menu inside a chat) to keep it pinned at the top.",
+            "Tap the 'Pinned' filter chip on the Chats screen to view only your pinned important conversations.",
             "Long-press any chat card in the Chats tab (or open the ⋮ menu inside a chat) to Clear Chat History or Delete Chat.",
             "Confirmation dialogs protect against accidental deletion."
         ),
         tips = listOf(
-            "Clearing history removes messages while keeping the conversation thread active."
+            "Pin states persist across sessions and devices in your private per-user chat session preferences without affecting other participants."
         )
     ),
     ManualSection(

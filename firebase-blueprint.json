@@ -95,11 +95,24 @@
         "lastSenderId": { "type": "string", "description": "UID of last sender" },
         "lastSenderName": { "type": "string", "description": "Display name of last sender" },
         "isTyping": { "type": "object", "description": "Real-time map of user IDs to typing booleans" },
+        "isPinned": { "type": "boolean", "description": "Per-user resolved pinned flag" },
         "lastTimestamp": { "type": "string", "format": "date-time", "description": "Timestamp of most recent activity" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Chat creation timestamp" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Chat update timestamp" }
       },
       "required": ["id", "type", "memberIds", "createdAt"]
+    },
+    "ChatSession": {
+      "title": "ChatSession",
+      "description": "Per-user chat session metadata storing pinned status.",
+      "type": "object",
+      "properties": {
+        "chatId": { "type": "string", "description": "Referenced chat or room ID" },
+        "isPinned": { "type": "boolean", "description": "Whether this chat is pinned to the top of the user dashboard" },
+        "pinnedAtMs": { "type": "integer", "description": "Epoch ms when the chat was pinned" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Session update timestamp" }
+      },
+      "required": ["chatId", "isPinned"]
     },
     "ChatRoom": {
       "title": "ChatRoom",

@@ -240,6 +240,7 @@ class MessengerViewModel(
     private var updateCheckJob: Job? = null
     private var friendRequestsJob: Job? = null
     private val chatMessageListeners = mutableMapOf<String, Job>()
+    private val localPinOverrides = mutableMapOf<String, Boolean>()
 
     init {
         viewModelScope.launch {
@@ -296,10 +297,36 @@ class MessengerViewModel(
         chatsJob?.cancel()
         chatsJob = viewModelScope.launch {
             chatRepository.observeUserChats(uid).collectLatest { list ->
-                _chats.value = list
+                val localPinned = loadLocalPinnedChatIds(uid)
+                val resolvedList = list.map { chat ->
+                    val overridePin = localPinOverrides[chat.id]
+                    if (overridePin != null && overridePin == chat.isPinned) {
+                        localPinOverrides.remove(chat.id)
+                    }
+                    val finalPinned = overridePin ?: (chat.isPinned || localPinned.contains(chat.id))
+                    if (chat.isPinned && overridePin == null && !localPinned.contains(chat.id)) {
+                        saveLocalPinnedChatIds(uid, localPinned + chat.id)
+                    }
+                    if (finalPinned != chat.isPinned) {
+                        chat.copy(
+                            isPinned = finalPinned,
+                            pinnedAtMs = if (finalPinned) (chat.pinnedAtMs ?: System.currentTimeMillis()) else null
+                        )
+                    } else {
+                        chat
+                    }
+                }.sortedWith(
+                    compareByDescending<Chat> { it.isPinned }
+                        .thenByDescending {
+                            it.lastTimestamp?.toDate()?.time ?: it.createdAt?.toDate()?.time ?: it.pinnedAtMs ?: 0L
+                        }
+                        .thenByDescending { it.pinnedAtMs ?: 0L }
+                )
+
+                _chats.value = resolvedList
                 val activeId = _activeChat.value?.id
                 if (activeId != null) {
-                    list.firstOrNull { it.id == activeId }?.let { updated ->
+                    resolvedList.firstOrNull { it.id == activeId }?.let { updated ->
                         _activeChat.value = updated
                     }
                 }
@@ -307,7 +334,7 @@ class MessengerViewModel(
                 // Open pending chat from notification tap if available
                 val pendingId = _pendingNotificationChatId.value
                 if (pendingId != null) {
-                    val target = list.firstOrNull { it.id == pendingId }
+                    val target = resolvedList.firstOrNull { it.id == pendingId }
                     if (target != null) {
                         _pendingNotificationChatId.value = null
                         openChat(target)
@@ -315,7 +342,7 @@ class MessengerViewModel(
                 }
 
                 // Manage unread message listeners
-                val currentIds = list.map { it.id }.toSet()
+                val currentIds = resolvedList.map { it.id }.toSet()
                 val removed = chatMessageListeners.keys - currentIds
                 removed.forEach { id ->
                     chatMessageListeners[id]?.cancel()
@@ -323,7 +350,7 @@ class MessengerViewModel(
                     _unreadCounts.update { it - id }
                 }
 
-                for (chat in list) {
+                for (chat in resolvedList) {
                     if (!chatMessageListeners.containsKey(chat.id)) {
                         chatMessageListeners[chat.id] = viewModelScope.launch {
                             var isInitialEmission = true
@@ -488,6 +515,7 @@ class MessengerViewModel(
         chatMessageListeners.values.forEach { it.cancel() }
         chatMessageListeners.clear()
         notifiedMessageIds.clear()
+        localPinOverrides.clear()
         contactDiscoveryService.stopObservingContacts()
         contactDiscoveryService.clear()
         appNotificationManager.cancelAll()
@@ -753,11 +781,82 @@ class MessengerViewModel(
                 }
                 _unreadCounts.update { it - chatId }
                 _totalUnreadCount.value = _unreadCounts.value.values.sum()
+                localPinOverrides.remove(chatId)
+                val uid = _userProfile.value?.userId ?: Firebase.auth.currentUser?.uid
+                if (!uid.isNullOrBlank()) {
+                    saveLocalPinnedChatIds(uid, loadLocalPinnedChatIds(uid) - chatId)
+                }
                 _toastMessage.value = "Chat deleted successfully."
             }.onFailure {
                 _toastMessage.value = "Failed to delete chat: ${it.localizedMessage}"
             }
         }
+    }
+
+    fun togglePinChat(chat: Chat) {
+        setChatPinned(chat.id, !chat.isPinned)
+    }
+
+    fun setChatPinned(chatId: String, isPinned: Boolean) {
+        val uid = _userProfile.value?.userId ?: Firebase.auth.currentUser?.uid ?: return
+        val nowMs = System.currentTimeMillis()
+        localPinOverrides[chatId] = isPinned
+
+        val updatedPrefs = if (isPinned) {
+            loadLocalPinnedChatIds(uid) + chatId
+        } else {
+            loadLocalPinnedChatIds(uid) - chatId
+        }
+        saveLocalPinnedChatIds(uid, updatedPrefs)
+
+        _chats.update { current ->
+            current.map { chat ->
+                if (chat.id == chatId) {
+                    chat.copy(
+                        isPinned = isPinned,
+                        pinnedAtMs = if (isPinned) nowMs else null
+                    )
+                } else {
+                    chat
+                }
+            }.sortedWith(
+                compareByDescending<Chat> { it.isPinned }
+                    .thenByDescending {
+                        it.lastTimestamp?.toDate()?.time ?: it.createdAt?.toDate()?.time ?: it.pinnedAtMs ?: 0L
+                    }
+                    .thenByDescending { it.pinnedAtMs ?: 0L }
+            )
+        }
+        _activeChat.update { current ->
+            if (current?.id == chatId) {
+                current.copy(
+                    isPinned = isPinned,
+                    pinnedAtMs = if (isPinned) nowMs else null
+                )
+            } else {
+                current
+            }
+        }
+        _toastMessage.value = if (isPinned) "Chat pinned to top." else "Chat unpinned."
+
+        viewModelScope.launch {
+            val result = chatRepository.setChatPinned(chatId, isPinned)
+            result.onSuccess {
+                localPinOverrides.remove(chatId)
+            }
+        }
+    }
+
+    private fun loadLocalPinnedChatIds(uid: String): Set<String> {
+        return notificationPrefs.getStringSet("$KEY_PINNED_CHATS_PREFIX$uid", emptySet())
+            ?.toSet()
+            ?: emptySet()
+    }
+
+    private fun saveLocalPinnedChatIds(uid: String, ids: Set<String>) {
+        notificationPrefs.edit()
+            .putStringSet("$KEY_PINNED_CHATS_PREFIX$uid", ids)
+            .apply()
     }
 
     fun clearChat(chatId: String) {
@@ -1733,5 +1832,6 @@ class MessengerViewModel(
         const val PREFS_NAME = "sat_notification_prefs"
         const val KEY_SYSTEM_NOTIFICATIONS_ENABLED = "system_notifications_enabled"
         const val KEY_DISMISSED_UPDATE_TAG = "dismissed_update_tag"
+        const val KEY_PINNED_CHATS_PREFIX = "pinned_chat_ids_"
     }
 }
