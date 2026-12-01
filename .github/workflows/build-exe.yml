@@ -1,0 +1,40 @@
+name: Build SAT Messenger Windows Launcher
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build-windows-exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Download ADB
+        run: |
+          Invoke-WebRequest -Uri "https://google.com" -OutFile "pt.zip"
+          Expand-Archive -Path "pt.zip" -DestinationPath "."
+          Copy-Item "platform-tools\adb.exe" -Destination "."
+          Copy-Item "platform-tools\AdbWinApi.dll" -Destination "."
+          Copy-Item "platform-tools\AdbWinUsbApi.dll" -Destination "."
+
+      - name: Build EXE with PyInstaller
+        run: |
+          pip install pyinstaller
+          pyinstaller --onefile --noconsole --name "SAT-Messenger" `
+            --add-data "SAT-Messenger.apk;." `
+            --add-binary "adb.exe;." `
+            --add-binary "AdbWinApi.dll;." `
+            --add-binary "AdbWinUsbApi.dll;." `
+            launch_sat.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SAT-Messenger-Windows
+          path: dist/SAT-Messenger.exe
