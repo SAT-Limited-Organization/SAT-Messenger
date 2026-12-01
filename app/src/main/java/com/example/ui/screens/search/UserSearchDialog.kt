@@ -26,8 +26,10 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -35,6 +37,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,6 +69,9 @@ fun UserSearchDialog(
     friendIds: Set<String> = emptySet(),
     pendingFriendIds: Set<String> = emptySet(),
     onAddFriend: ((UserProfile) -> Unit)? = null,
+    isSyncingDirectory: Boolean = false,
+    isDirectoryFromCache: Boolean = false,
+    onRefreshDirectory: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var searchQuery by remember { mutableStateOf("") }
@@ -145,11 +151,38 @@ fun UserSearchDialog(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                Text(
-                    text = "${filteredUsers.size} registered user(s) found",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val statusLabel = when {
+                        isSyncingDirectory -> "Syncing registered users..."
+                        isDirectoryFromCache -> "${filteredUsers.size} registered user(s) (cached offline)"
+                        else -> "${filteredUsers.size} registered user(s) synced"
+                    }
+                    Text(
+                        text = statusLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("user_search_sync_status")
+                    )
+                    if (onRefreshDirectory != null) {
+                        TextButton(
+                            onClick = onRefreshDirectory,
+                            enabled = !isSyncingDirectory,
+                            modifier = Modifier.testTag("dialog_sync_directory_button")
+                        ) {
+                            if (isSyncingDirectory) {
+                                CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(imageVector = Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(15.dp))
+                            }
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(if (isSyncingDirectory) "Syncing" else "Sync Now")
+                        }
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(6.dp))
 

@@ -18,6 +18,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -42,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -66,6 +70,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import com.example.data.repository.AuthUiState
 import com.example.ui.screens.ai.SatLimitedAiScreen
 import com.example.ui.screens.auth.SignInScreen
+import com.example.ui.screens.calls.ActiveCallScreen
+import com.example.ui.screens.calls.IncomingCallOverlay
 import com.example.ui.screens.chat.ChatScreen
 import com.example.ui.screens.chats.ChatListScreen
 import com.example.ui.screens.channels.ChannelFeedDialog
@@ -83,6 +89,7 @@ import com.example.ui.screens.search.UserSearchDialog
 import com.example.ui.theme.SATMessengerTheme
 import com.example.ui.theme.SatOnlineGreen
 import com.example.ui.theme.SatTeal
+import com.example.ui.theme.ThemeMode
 import com.example.ui.viewmodel.MessengerViewModel
 import com.example.ui.viewmodel.ScreenState
 import com.example.util.configureAppCheck
@@ -91,6 +98,7 @@ class MainActivity : ComponentActivity() {
 
     private val pendingNotificationChatId = MutableStateFlow<String?>(null)
     private val pendingDeepLinkUri = MutableStateFlow<String?>(null)
+    private val pendingCallIntent = MutableStateFlow<Pair<String, String?>?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -98,14 +106,33 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         pendingNotificationChatId.value = intent?.getStringExtra(AppNotificationManager.EXTRA_CHAT_ID)
         pendingDeepLinkUri.value = intent?.data?.toString()
+        intent?.getStringExtra(AppNotificationManager.EXTRA_CALL_ID)?.takeIf { it.isNotBlank() }?.let { callId ->
+            pendingCallIntent.value = callId to intent.getStringExtra(AppNotificationManager.EXTRA_CALL_ACTION)
+        }
 
         setContent {
-            SATMessengerTheme {
-                val context = LocalContext.current
-                val viewModel: MessengerViewModel = viewModel {
-                    MessengerViewModel(context.applicationContext)
-                }
+            val context = LocalContext.current
+            val viewModel: MessengerViewModel = viewModel {
+                MessengerViewModel(context.applicationContext)
+            }
+            val themeMode by viewModel.themeMode.collectAsState()
+            val isSystemDark = isSystemInDarkTheme()
+            val useDarkTheme = when (themeMode) {
+                ThemeMode.SYSTEM -> isSystemDark
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK -> true
+            }
 
+            val view = LocalView.current
+            if (!view.isInEditMode) {
+                SideEffect {
+                    val controller = WindowCompat.getInsetsController(this@MainActivity.window, view)
+                    controller.isAppearanceLightStatusBars = !useDarkTheme
+                    controller.isAppearanceLightNavigationBars = !useDarkTheme
+                }
+            }
+
+            SATMessengerTheme(darkTheme = useDarkTheme) {
                 val authState by viewModel.authState.collectAsState()
                 val currentScreen by viewModel.currentScreen.collectAsState()
                 val activeChat by viewModel.activeChat.collectAsState()
@@ -153,6 +180,16 @@ class MainActivity : ComponentActivity() {
                 val deviceContactsScannedCount by viewModel.deviceContactsScannedCount.collectAsState()
                 val findFriendsDirectoryState by viewModel.findFriendsDirectoryState.collectAsState()
                 val secondaryUsernameFeedback by viewModel.secondaryUsernameFeedback.collectAsState()
+                val isUpdatingSecondaryUsername by viewModel.isUpdatingSecondaryUsername.collectAsState()
+                val secondaryUsernameAvailability by viewModel.secondaryUsernameAvailability.collectAsState()
+                val isSyncingDirectory by viewModel.isSyncingDirectory.collectAsState()
+                val isDirectoryFromCache by viewModel.isDirectoryFromCache.collectAsState()
+                val directorySyncError by viewModel.directorySyncError.collectAsState()
+                val calls by viewModel.calls.collectAsState()
+                val activeCall by viewModel.activeCall.collectAsState()
+                val incomingCall by viewModel.incomingCall.collectAsState()
+                val callMediaState by viewModel.callMediaState.collectAsState()
+                val intentCallAction by pendingCallIntent.collectAsState()
 
                 val snackbarHostState = remember { SnackbarHostState() }
                 val lifecycleOwner = LocalLifecycleOwner.current
@@ -174,6 +211,14 @@ class MainActivity : ComponentActivity() {
                         ContextCompat.checkSelfPermission(
                             context,
                             Manifest.permission.RECORD_AUDIO
+                        ) == PackageManager.PERMISSION_GRANTED
+                    )
+                }
+                var hasCameraPermission by remember {
+                    mutableStateOf(
+                        ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.CAMERA
                         ) == PackageManager.PERMISSION_GRANTED
                     )
                 }
@@ -256,12 +301,40 @@ class MainActivity : ComponentActivity() {
                     Toast.makeText(
                         context,
                         if (granted) {
-                            "Microphone permission granted for voice clips."
+                            "Microphone permission granted for voice clips and calls."
                         } else {
-                            "Microphone permission denied. Enable Microphone in Android App Settings to record voice clips."
+                            "Microphone permission denied. Enable Microphone in Android App Settings to record audio or make calls."
                         },
                         Toast.LENGTH_SHORT
                     ).show()
+                }
+
+                val cameraPermissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestPermission()
+                ) { granted ->
+                    hasCameraPermission = granted
+                    Toast.makeText(
+                        context,
+                        if (granted) {
+                            "Camera permission granted for video calls."
+                        } else {
+                            "Camera permission denied. Enable Camera in Android App Settings to stream video calls."
+                        },
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+
+                var pendingAcceptCallId by remember { mutableStateOf<String?>(null) }
+                val acceptCallPermissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestMultiplePermissions()
+                ) { results ->
+                    hasAudioPermission = results[Manifest.permission.RECORD_AUDIO]
+                        ?: (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+                    hasCameraPermission = results[Manifest.permission.CAMERA]
+                        ?: (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+                    val targetCallId = pendingAcceptCallId
+                    pendingAcceptCallId = null
+                    viewModel.acceptIncomingCall(targetCallId)
                 }
 
                 val requiredPermissionsLauncher = rememberLauncherForActivityResult(
@@ -284,9 +357,15 @@ class MainActivity : ComponentActivity() {
                             context,
                             Manifest.permission.RECORD_AUDIO
                         ) == PackageManager.PERMISSION_GRANTED)
+                    hasCameraPermission = results[Manifest.permission.CAMERA]
+                        ?: (ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.CAMERA
+                        ) == PackageManager.PERMISSION_GRANTED)
                     viewModel.refreshDeviceContactsPermission()
                     val allGrantedNow = hasNotificationPermission &&
                         hasAudioPermission &&
+                        hasCameraPermission &&
                         (ContextCompat.checkSelfPermission(
                             context,
                             Manifest.permission.READ_CONTACTS
@@ -367,6 +446,33 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                val requestCameraPermission: () -> Unit = {
+                    val isGranted = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.CAMERA
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (isGranted) {
+                        hasCameraPermission = true
+                        Toast.makeText(
+                            context,
+                            "Camera permission is already active.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } else {
+                        val alreadyAsked = notificationPrefs.getBoolean("asked_camera", false)
+                        val shouldShowRationale = ActivityCompat.shouldShowRequestPermissionRationale(
+                            this@MainActivity,
+                            Manifest.permission.CAMERA
+                        )
+                        if (!alreadyAsked || shouldShowRationale) {
+                            notificationPrefs.edit().putBoolean("asked_camera", true).apply()
+                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                        } else {
+                            openAppDetailsSettings()
+                        }
+                    }
+                }
+
                 val requestAllMissingPermissions: () -> Unit = {
                     val missing = buildList {
                         if (ContextCompat.checkSelfPermission(
@@ -382,6 +488,13 @@ class MainActivity : ComponentActivity() {
                             ) != PackageManager.PERMISSION_GRANTED
                         ) {
                             add(Manifest.permission.RECORD_AUDIO)
+                        }
+                        if (ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.CAMERA
+                            ) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            add(Manifest.permission.CAMERA)
                         }
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                             ContextCompat.checkSelfPermission(
@@ -403,6 +516,7 @@ class MainActivity : ComponentActivity() {
                             val key = when (perm) {
                                 Manifest.permission.READ_CONTACTS -> "asked_read_contacts"
                                 Manifest.permission.RECORD_AUDIO -> "asked_record_audio"
+                                Manifest.permission.CAMERA -> "asked_camera"
                                 Manifest.permission.POST_NOTIFICATIONS -> "asked_post_notifications"
                                 else -> "asked_$perm"
                             }
@@ -415,6 +529,7 @@ class MainActivity : ComponentActivity() {
                                 when (perm) {
                                     Manifest.permission.READ_CONTACTS -> editor.putBoolean("asked_read_contacts", true)
                                     Manifest.permission.RECORD_AUDIO -> editor.putBoolean("asked_record_audio", true)
+                                    Manifest.permission.CAMERA -> editor.putBoolean("asked_camera", true)
                                     Manifest.permission.POST_NOTIFICATIONS -> editor.putBoolean("asked_post_notifications", true)
                                 }
                             }
@@ -440,6 +555,10 @@ class MainActivity : ComponentActivity() {
                                 hasAudioPermission = ContextCompat.checkSelfPermission(
                                     context,
                                     Manifest.permission.RECORD_AUDIO
+                                ) == PackageManager.PERMISSION_GRANTED
+                                hasCameraPermission = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.CAMERA
                                 ) == PackageManager.PERMISSION_GRANTED
                                 viewModel.refreshDeviceContactsPermission()
                             }
@@ -478,6 +597,14 @@ class MainActivity : ComponentActivity() {
                     if (!deepUri.isNullOrBlank()) {
                         viewModel.handleDeepLinkUri(deepUri)
                         pendingDeepLinkUri.value = null
+                    }
+                }
+
+                LaunchedEffect(intentCallAction, authState) {
+                    val callAction = intentCallAction
+                    if (callAction != null && authState is AuthUiState.Authenticated) {
+                        viewModel.handleCallNotificationIntent(callAction.first, callAction.second)
+                        pendingCallIntent.value = null
                     }
                 }
 
@@ -610,9 +737,23 @@ class MainActivity : ComponentActivity() {
                                         onSendFriendRequest = { targetUser -> viewModel.sendFriendRequest(targetUser) },
                                         onRespondToFriendRequest = { req, accept -> viewModel.respondToFriendRequest(req, accept) },
                                         onCancelOrRemoveFriend = { targetUser -> viewModel.cancelOrRemoveFriend(targetUser) },
+                                        isSyncingDirectory = isSyncingDirectory,
+                                        isDirectoryFromCache = isDirectoryFromCache,
+                                        directorySyncError = directorySyncError,
+                                        onRefreshDirectory = { viewModel.refreshDirectoryUsers(silent = false) },
                                         showNotificationPermissionBanner = !hasNotificationPermission && !notificationBannerDismissed,
                                         onEnableNotificationsClick = requestNotificationPermission,
-                                        onDismissNotificationBanner = { notificationBannerDismissed = true }
+                                        onDismissNotificationBanner = { notificationBannerDismissed = true },
+                                        calls = calls,
+                                        onStartVoiceCallWithUser = { targetUser ->
+                                            viewModel.startVoiceCallWithUser(targetUser)
+                                        },
+                                        onStartVideoCallWithUser = { targetUser ->
+                                            viewModel.startVideoCallWithUser(targetUser)
+                                        },
+                                        onDeleteCallLog = { callId ->
+                                            viewModel.deleteCallLog(callId)
+                                        }
                                     )
                                 }
 
@@ -673,7 +814,13 @@ class MainActivity : ComponentActivity() {
                                             } else null,
                                             onTogglePinChat = { isPinned ->
                                                 viewModel.setChatPinned(chat.id, isPinned)
-                                            }
+                                            },
+                                            onStartVoiceCall = if (chat.type != "group") {
+                                                { viewModel.startCallFromActiveChat(isVideo = false) }
+                                            } else null,
+                                            onStartVideoCall = if (chat.type != "group") {
+                                                { viewModel.startCallFromActiveChat(isVideo = true) }
+                                            } else null
                                         )
                                     } ?: run {
                                         viewModel.navigateTo(ScreenState.CHATS)
@@ -696,6 +843,17 @@ class MainActivity : ComponentActivity() {
                                             viewModel.updateSecondaryUsername(rawUsername)
                                         },
                                         secondaryUsernameFeedback = secondaryUsernameFeedback,
+                                        isUpdatingSecondaryUsername = isUpdatingSecondaryUsername,
+                                        secondaryUsernameAvailability = secondaryUsernameAvailability,
+                                        onCheckSecondaryUsernameAvailability = { rawUsername ->
+                                            viewModel.checkSecondaryUsernameAvailability(rawUsername)
+                                        },
+                                        onClearSecondaryUsername = {
+                                            viewModel.clearSecondaryUsername()
+                                        },
+                                        onClearSecondaryUsernameFeedback = {
+                                            viewModel.clearSecondaryUsernameFeedback()
+                                        },
                                         onUpdateAvailability = { status ->
                                             viewModel.updateAvailabilityStatus(status)
                                         },
@@ -727,14 +885,20 @@ class MainActivity : ComponentActivity() {
                                         onDownloadUpdate = { release ->
                                             openExternalUrl(release.apkDownloadUrl ?: release.releasePageUrl)
                                         },
-                                        hasContactsPermission = hasDeviceContactsPermission,
-                                        hasMicrophonePermission = hasAudioPermission,
-                                        onRequestContactsPermission = requestContactsPermission,
-                                        onRequestMicrophonePermission = requestAudioPermission,
-                                        onRequestAllRequiredPermissions = requestAllMissingPermissions,
-                                        onOpenAppSettings = openAppDetailsSettings
-                                    )
-                                }
+                                         hasContactsPermission = hasDeviceContactsPermission,
+                                         hasMicrophonePermission = hasAudioPermission,
+                                         hasCameraPermission = hasCameraPermission,
+                                         onRequestContactsPermission = requestContactsPermission,
+                                         onRequestMicrophonePermission = requestAudioPermission,
+                                         onRequestCameraPermission = requestCameraPermission,
+                                         onRequestAllRequiredPermissions = requestAllMissingPermissions,
+                                         onOpenAppSettings = openAppDetailsSettings,
+                                         selectedThemeMode = themeMode,
+                                         onSelectThemeMode = { mode ->
+                                             viewModel.setThemeMode(mode)
+                                         }
+                                     )
+                                 }
 
                                 ScreenState.MANUAL -> {
                                     AppManualScreen(
@@ -755,7 +919,8 @@ class MainActivity : ComponentActivity() {
                                         onSelectMode = { mode -> viewModel.setSatAiMode(mode) },
                                         onToggleWebGrounding = { enabled -> viewModel.setSatAiWebGrounding(enabled) },
                                         onClearConversation = { viewModel.clearSatAiConversation() },
-                                        onDismissError = { viewModel.dismissSatAiError() }
+                                        onDismissError = { viewModel.dismissSatAiError() },
+                                        onRetryLastPrompt = { viewModel.retryLastSatAiPrompt() }
                                     )
                                 }
 
@@ -800,7 +965,10 @@ class MainActivity : ComponentActivity() {
                                     pendingFriendIds = pendingFriendIds,
                                     onAddFriend = { targetUser ->
                                         viewModel.sendFriendRequest(targetUser)
-                                    }
+                                    },
+                                    isSyncingDirectory = isSyncingDirectory,
+                                    isDirectoryFromCache = isDirectoryFromCache,
+                                    onRefreshDirectory = { viewModel.refreshDirectoryUsers(silent = false) }
                                 )
                             }
 
@@ -872,7 +1040,10 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onOpenFindFriends = {
                                         viewModel.openFindFriends()
-                                    }
+                                    },
+                                    isSyncingDirectory = isSyncingDirectory,
+                                    isDirectoryFromCache = isDirectoryFromCache,
+                                    onRefreshDirectory = { viewModel.refreshDirectoryUsers(silent = false) }
                                 )
                             }
 
@@ -985,6 +1156,55 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             }
+
+                            // Full-Screen Active Voice / Video Call Screen
+                            activeCall?.let { currentCall ->
+                                ActiveCallScreen(
+                                    call = currentCall,
+                                    currentUserId = uid,
+                                    mediaState = callMediaState,
+                                    eglContext = viewModel.getCallEglContext(),
+                                    onAttachLocalRenderer = { renderer ->
+                                        viewModel.attachCallLocalRenderer(renderer)
+                                    },
+                                    onAttachRemoteRenderer = { renderer ->
+                                        viewModel.attachCallRemoteRenderer(renderer)
+                                    },
+                                    onToggleMute = { viewModel.toggleCallMute() },
+                                    onToggleSpeaker = { viewModel.toggleCallSpeaker() },
+                                    onToggleCamera = { viewModel.toggleCallCamera() },
+                                    onFlipCamera = { viewModel.switchCallCamera() },
+                                    onEndCall = { viewModel.endActiveCall() }
+                                )
+                            }
+
+                            // Full-Screen Incoming Call Overlay
+                            if (activeCall == null && incomingCall != null) {
+                                val ringingCall = incomingCall!!
+                                IncomingCallOverlay(
+                                    call = ringingCall,
+                                    currentUserId = uid,
+                                    onAccept = {
+                                        val missing = buildList {
+                                            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                                                add(Manifest.permission.RECORD_AUDIO)
+                                            }
+                                            if (ringingCall.isVideoCall() && ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                                                add(Manifest.permission.CAMERA)
+                                            }
+                                        }
+                                        if (missing.isEmpty()) {
+                                            viewModel.acceptIncomingCall(ringingCall.id)
+                                        } else {
+                                            pendingAcceptCallId = ringingCall.id
+                                            acceptCallPermissionLauncher.launch(missing.toTypedArray())
+                                        }
+                                    },
+                                    onDecline = {
+                                        viewModel.declineIncomingCall(ringingCall.id)
+                                    }
+                                )
+                            }
                         }
                     }
                 } else {
@@ -1014,9 +1234,16 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.hasExtra("FIREBASE_APPCHECK_DEBUG_TOKEN")) {
+            configureAppCheck(this, intent)
+        }
         val chatId = intent.getStringExtra(AppNotificationManager.EXTRA_CHAT_ID)
         if (!chatId.isNullOrBlank()) {
             pendingNotificationChatId.value = chatId
+        }
+        val callId = intent.getStringExtra(AppNotificationManager.EXTRA_CALL_ID)
+        if (!callId.isNullOrBlank()) {
+            pendingCallIntent.value = callId to intent.getStringExtra(AppNotificationManager.EXTRA_CALL_ACTION)
         }
         val deepUri = intent.data?.toString()
         if (!deepUri.isNullOrBlank()) {

@@ -186,5 +186,17 @@ class UserSearchUsernameAndAppCheckTest {
                 recaptchaSiteKey = "6LfS0iwuAAAAAILocgzsfnh0iXdAKRn1zyj9-Knl"
             )
         )
+
+        // Emulator debug launch without explicit token uses Debug provider (avoids reCAPTCHA emulator failure)
+        assertEquals(
+            AppCheckProviderChoice.DEBUG,
+            resolveAppCheckProviderChoice(
+                isDebugBuild = true,
+                intentDebugToken = null,
+                hasExplicitStoredDebugToken = false,
+                recaptchaSiteKey = "6LfS0iwuAAAAAILocgzsfnh0iXdAKRn1zyj9-Knl",
+                isEmulator = true
+            )
+        )
     }
 }

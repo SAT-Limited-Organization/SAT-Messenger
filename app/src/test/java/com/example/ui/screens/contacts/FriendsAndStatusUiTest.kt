@@ -3,6 +3,7 @@ package com.example.ui.screens.contacts
 import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -20,6 +21,7 @@ import com.example.ui.screens.profile.ProfileScreen
 import com.example.ui.screens.search.UserSearchDialog
 import com.example.ui.screens.status.StatusScreen
 import com.example.ui.theme.SATMessengerTheme
+import com.example.util.SecondaryUsernameAvailability
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import org.junit.Assert.assertEquals
@@ -228,5 +230,77 @@ class FriendsAndStatusUiTest {
         composeRule.onNodeWithTag("status_reply_send_button").performClick()
         composeRule.waitForIdle()
         assertEquals("u_alice" to "Awesome update!", repliedPayload)
+    }
+
+    @Test
+    fun contactsScreen_showsDirectorySyncStatusAndTriggersRefresh() {
+        var refreshTapped = false
+        val me = UserProfile(userId = "me_1", displayName = "Simba", email = "simba@gmail.com")
+        val alice = UserProfile(
+            userId = "u_alice",
+            displayName = "Alice Moyo",
+            email = "alice.moyo@gmail.com",
+            isOnline = true
+        )
+
+        composeRule.setContent {
+            SATMessengerTheme {
+                ContactsScreen(
+                    currentUserId = me.userId,
+                    currentUserProfile = me,
+                    directoryUsers = listOf(alice),
+                    savedContacts = emptyList(),
+                    onDirectMessageUser = {},
+                    onUpdateAvailability = {},
+                    onToggleFriend = {},
+                    isDirectoryFromCache = true,
+                    onRefreshDirectory = { refreshTapped = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("directory_sync_status_text").assertIsDisplayed()
+        composeRule.onNodeWithTag("sync_directory_users_button").performClick()
+        composeRule.waitForIdle()
+        assertTrue(refreshTapped)
+    }
+
+    @Test
+    fun profileScreen_showsSecondaryUsernameAvailabilityAndAllowsClear() {
+        var cleared = false
+        val profile = UserProfile(
+            userId = "me_1",
+            displayName = "Simba",
+            email = "simba.sat@gmail.com",
+            primaryUsername = "simba.sat",
+            secondaryUsername = "simba_cmd",
+            secondaryUsernameLower = "simba_cmd"
+        )
+
+        composeRule.setContent {
+            SATMessengerTheme {
+                ProfileScreen(
+                    userProfile = profile,
+                    privacySettings = PrivacySettings(userId = "me_1"),
+                    blockedUsers = emptyList(),
+                    onBack = {},
+                    onUpdateProfile = { _, _, _ -> },
+                    secondaryUsernameAvailability = SecondaryUsernameAvailability.Taken("taken_name"),
+                    onClearSecondaryUsername = { cleared = true },
+                    onUpdatePrivacy = { _, _ -> },
+                    onUnblockUser = {},
+                    onSignOut = {},
+                    onDeleteAccount = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("secondary_username_availability_status").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("save_secondary_username_button").performScrollTo().assertIsNotEnabled()
+        composeRule.onNodeWithTag("clear_secondary_username_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertTrue(cleared)
     }
 }

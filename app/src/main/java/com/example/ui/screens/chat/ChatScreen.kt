@@ -10,14 +10,24 @@ import android.widget.Toast
 import android.widget.VideoView
 import androidx.core.content.ContextCompat
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -65,6 +75,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
@@ -77,6 +88,8 @@ import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
@@ -85,12 +98,14 @@ import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Report
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.window.Dialog
 import java.io.ByteArrayOutputStream
@@ -113,6 +128,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -127,13 +143,16 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.audio.RecordedAudioClip
 import com.example.audio.VoicePlayerManager
 import com.example.audio.VoiceRecorderManager
@@ -216,10 +235,10 @@ fun ChatScreen(
     onToggleGroupAdmin: ((targetUserId: String, makeAdmin: Boolean) -> Unit)? = null,
     onUpdateGroupIcon: ((String?) -> Unit)? = null,
     onTogglePinChat: ((Boolean) -> Unit)? = null,
+    onStartVoiceCall: (() -> Unit)? = null,
+    onStartVideoCall: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    BackHandler { onBack() }
-
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     var inputText by remember { mutableStateOf("") }
@@ -232,6 +251,69 @@ fun ChatScreen(
     var showDeleteChatDialog by remember { mutableStateOf(false) }
     var fullScreenImageUri by remember { mutableStateOf<String?>(null) }
     var fullScreenVideoUri by remember { mutableStateOf<String?>(null) }
+
+    // In-chat keyword search state
+    var isMessageSearchActive by remember(chat.id) { mutableStateOf(false) }
+    var messageSearchQuery by remember(chat.id) { mutableStateOf("") }
+    var activeSearchMatchIndex by remember(chat.id) { mutableIntStateOf(0) }
+
+    // Pending call type while requesting microphone/camera permissions
+    var pendingCallType by remember { mutableStateOf<String?>(null) }
+
+    BackHandler {
+        if (isMessageSearchActive) {
+            isMessageSearchActive = false
+            messageSearchQuery = ""
+        } else {
+            onBack()
+        }
+    }
+
+    val callPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val requestedType = pendingCallType
+        pendingCallType = null
+        val micGranted = results[Manifest.permission.RECORD_AUDIO]
+            ?: (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+        if (!micGranted) {
+            Toast.makeText(
+                context,
+                "Microphone permission is required to place calls.",
+                Toast.LENGTH_LONG
+            ).show()
+            return@rememberLauncherForActivityResult
+        }
+        when (requestedType) {
+            "video" -> onStartVideoCall?.invoke()
+            "audio" -> onStartVoiceCall?.invoke()
+        }
+    }
+
+    val launchCallWithPermissions: (String) -> Unit = { callType ->
+        val hasMic = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasCam = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        val missing = buildList {
+            if (!hasMic) add(Manifest.permission.RECORD_AUDIO)
+            if (callType == "video" && !hasCam) add(Manifest.permission.CAMERA)
+        }
+        if (missing.isEmpty()) {
+            if (callType == "video") {
+                onStartVideoCall?.invoke()
+            } else {
+                onStartVoiceCall?.invoke()
+            }
+        } else {
+            pendingCallType = callType
+            callPermissionLauncher.launch(missing.toTypedArray())
+        }
+    }
 
     // Voice recorder & playback controllers
     val voiceRecorder = remember(context) { VoiceRecorderManager(context) }
@@ -406,6 +488,40 @@ fun ChatScreen(
     }
 
     val listState = rememberLazyListState()
+    val initialMessageIds = remember(chat.id) { messages.map { it.id }.toSet() }
+    val showScrollToBottom by remember {
+        derivedStateOf { listState.canScrollForward }
+    }
+
+    val trimmedSearchQuery = messageSearchQuery.trim()
+    val filteredMessages = remember(messages, isMessageSearchActive, trimmedSearchQuery) {
+        if (!isMessageSearchActive || trimmedSearchQuery.isBlank()) {
+            messages
+        } else {
+            messages.filter { msg -> messageMatchesSearchQuery(msg, trimmedSearchQuery) }
+        }
+    }
+    val safeSearchMatchIndex = if (filteredMessages.isNotEmpty()) {
+        activeSearchMatchIndex.coerceIn(0, filteredMessages.lastIndex)
+    } else {
+        0
+    }
+    val activeMatchedMessageId = if (isMessageSearchActive && trimmedSearchQuery.isNotBlank() && filteredMessages.isNotEmpty()) {
+        filteredMessages[safeSearchMatchIndex].id
+    } else {
+        null
+    }
+
+    LaunchedEffect(isMessageSearchActive, trimmedSearchQuery, filteredMessages.size) {
+        activeSearchMatchIndex = (filteredMessages.size - 1).coerceAtLeast(0)
+    }
+
+    LaunchedEffect(activeSearchMatchIndex, isMessageSearchActive, trimmedSearchQuery) {
+        if (isMessageSearchActive && trimmedSearchQuery.isNotBlank() && filteredMessages.isNotEmpty()) {
+            val targetPos = (safeSearchMatchIndex + 1).coerceAtMost(filteredMessages.size)
+            runCatching { listState.animateScrollToItem(targetPos) }
+        }
+    }
 
     if (showChatDetails) {
         ChatDetailsScreen(
@@ -430,7 +546,23 @@ fun ChatScreen(
             onDeleteChat = onDeleteChat,
             onShareGroupInvite = onShareGroupInvite,
             onToggleGroupAdmin = onToggleGroupAdmin,
-            onUpdateGroupIcon = onUpdateGroupIcon
+            onUpdateGroupIcon = onUpdateGroupIcon,
+            onStartVoiceCall = onStartVoiceCall?.let {
+                {
+                    showChatDetails = false
+                    launchCallWithPermissions("audio")
+                }
+            },
+            onStartVideoCall = onStartVideoCall?.let {
+                {
+                    showChatDetails = false
+                    launchCallWithPermissions("video")
+                }
+            },
+            onSearchMessages = {
+                showChatDetails = false
+                isMessageSearchActive = true
+            }
         )
         return
     }
@@ -552,9 +684,23 @@ fun ChatScreen(
                                 )
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     if (isSomeoneTyping) {
+                                        val typingPulse = rememberInfiniteTransition(label = "header_typing_dot")
+                                        val dotScale by typingPulse.animateFloat(
+                                            initialValue = 0.8f,
+                                            targetValue = 1.35f,
+                                            animationSpec = infiniteRepeatable(
+                                                animation = tween(durationMillis = 550),
+                                                repeatMode = RepeatMode.Reverse
+                                            ),
+                                            label = "header_typing_scale"
+                                        )
                                         Box(
                                             modifier = Modifier
                                                 .size(7.dp)
+                                                .graphicsLayer {
+                                                    scaleX = dotScale
+                                                    scaleY = dotScale
+                                                }
                                                 .background(SatElectricBlue, CircleShape)
                                         )
                                         Spacer(modifier = Modifier.width(5.dp))
@@ -577,6 +723,48 @@ fun ChatScreen(
                         }
                     },
                     actions = {
+                        if (!isGroup && otherUserId != null && onStartVoiceCall != null) {
+                            IconButton(
+                                onClick = { launchCallWithPermissions("audio") },
+                                modifier = Modifier.testTag("chat_voice_call_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Call,
+                                    contentDescription = stringResource(R.string.call_voice_label),
+                                    tint = SatElectricBlue
+                                )
+                            }
+                        }
+
+                        if (!isGroup && otherUserId != null && onStartVideoCall != null) {
+                            IconButton(
+                                onClick = { launchCallWithPermissions("video") },
+                                modifier = Modifier.testTag("chat_video_call_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Videocam,
+                                    contentDescription = stringResource(R.string.call_video_label),
+                                    tint = SatTeal
+                                )
+                            }
+                        }
+
+                        IconButton(
+                            onClick = {
+                                isMessageSearchActive = !isMessageSearchActive
+                                if (!isMessageSearchActive) {
+                                    messageSearchQuery = ""
+                                }
+                            },
+                            modifier = Modifier.testTag("chat_search_button")
+                        ) {
+                            Icon(
+                                imageVector = if (isMessageSearchActive) Icons.Default.Close else Icons.Default.Search,
+                                contentDescription = stringResource(R.string.chat_search_messages),
+                                tint = if (isMessageSearchActive) SatTeal else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
                         if (isGroup) {
                             IconButton(
                                 onClick = { showParticipantsDialog = true },
@@ -591,17 +779,6 @@ fun ChatScreen(
                         }
 
                         IconButton(
-                            onClick = { showRegisteredBar = !showRegisteredBar },
-                            modifier = Modifier.testTag("toggle_registered_users_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.People,
-                                contentDescription = "Show registered colleagues",
-                                tint = if (showRegisteredBar) SatElectricBlue else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        IconButton(
                             onClick = { showMenu = !showMenu },
                             modifier = Modifier.testTag("chat_menu_button")
                         ) {
@@ -612,6 +789,30 @@ fun ChatScreen(
                             expanded = showMenu,
                             onDismissRequest = { showMenu = false }
                         ) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.chat_search_messages)) },
+                                leadingIcon = {
+                                    Icon(imageVector = Icons.Default.Search, contentDescription = null, tint = SatTeal)
+                                },
+                                onClick = {
+                                    showMenu = false
+                                    isMessageSearchActive = true
+                                },
+                                modifier = Modifier.testTag("menu_search_messages")
+                            )
+
+                            DropdownMenuItem(
+                                text = { Text(if (showRegisteredBar) "Hide Colleagues Bar" else "Show Colleagues Bar") },
+                                leadingIcon = {
+                                    Icon(imageVector = Icons.Default.People, contentDescription = null, tint = SatElectricBlue)
+                                },
+                                onClick = {
+                                    showMenu = false
+                                    showRegisteredBar = !showRegisteredBar
+                                },
+                                modifier = Modifier.testTag("toggle_registered_users_button")
+                            )
+
                             DropdownMenuItem(
                                 text = { Text(if (isGroup) "Group Details" else "Contact Info") },
                                 leadingIcon = {
@@ -710,8 +911,38 @@ fun ChatScreen(
                     )
                 )
 
+                // Collapsible In-Chat Message Keyword Search Bar
+                AnimatedVisibility(
+                    visible = isMessageSearchActive,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    InChatMessageSearchBar(
+                        query = messageSearchQuery,
+                        onQueryChange = { messageSearchQuery = it },
+                        matchCount = filteredMessages.size,
+                        activeIndex = safeSearchMatchIndex,
+                        onPreviousMatch = {
+                            if (filteredMessages.isNotEmpty()) {
+                                activeSearchMatchIndex =
+                                    (safeSearchMatchIndex - 1 + filteredMessages.size) % filteredMessages.size
+                            }
+                        },
+                        onNextMatch = {
+                            if (filteredMessages.isNotEmpty()) {
+                                activeSearchMatchIndex = (safeSearchMatchIndex + 1) % filteredMessages.size
+                            }
+                        },
+                        onClear = { messageSearchQuery = "" },
+                        onClose = {
+                            isMessageSearchActive = false
+                            messageSearchQuery = ""
+                        }
+                    )
+                }
+
                 // Real-time Registered Colleagues Carousel for Instant Switching
-                AnimatedVisibility(visible = showRegisteredBar) {
+                AnimatedVisibility(visible = showRegisteredBar && !isMessageSearchActive) {
                     RegisteredColleaguesBar(
                         registeredUsers = registeredUsers,
                         selectedUserId = otherUserId,
@@ -728,44 +959,53 @@ fun ChatScreen(
                     .imePadding()
             ) {
                 // Reply Preview Bar
-                if (replyingTo != null) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                AnimatedVisibility(
+                    visible = replyingTo != null,
+                    enter = expandVertically(
+                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                    ) + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    val activeReply = replyingTo
+                    if (activeReply != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Reply,
-                                contentDescription = null,
-                                tint = SatElectricBlue,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Replying to ${replyingTo.senderName}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = SatElectricBlue
-                                )
-                                Text(
-                                    text = if (replyingTo.deleted) "Deleted message" else replyingTo.text,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            IconButton(onClick = { onSetReplyingTo(null) }) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Cancel reply",
-                                    modifier = Modifier.size(18.dp)
+                                    imageVector = Icons.AutoMirrored.Filled.Reply,
+                                    contentDescription = null,
+                                    tint = SatElectricBlue,
+                                    modifier = Modifier.size(20.dp)
                                 )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Replying to ${activeReply.senderName}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = SatElectricBlue
+                                    )
+                                    Text(
+                                        text = if (activeReply.deleted) "Deleted message" else activeReply.text,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                IconButton(onClick = { onSetReplyingTo(null) }) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Cancel reply",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -900,40 +1140,49 @@ fun ChatScreen(
 
                             Spacer(modifier = Modifier.width(8.dp))
 
-                            if (inputText.isNotBlank()) {
-                                IconButton(
-                                    onClick = {
-                                        onSendMessage(inputText, "text", null)
-                                        inputText = ""
-                                    },
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .minimumInteractiveComponentSize()
-                                        .background(SatElectricBlue, CircleShape)
-                                        .testTag("send_message_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.Send,
-                                        contentDescription = "Send Message",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            } else {
-                                IconButton(
-                                    onClick = requestOrStartVoiceRecording,
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .minimumInteractiveComponentSize()
-                                        .background(SatTeal, CircleShape)
-                                        .testTag("voice_record_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Mic,
-                                        contentDescription = "Record voice clip",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(22.dp)
-                                    )
+                            AnimatedContent(
+                                targetState = inputText.isNotBlank(),
+                                transitionSpec = {
+                                    (scaleIn(initialScale = 0.78f, animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy)) + fadeIn(tween(150)))
+                                        .togetherWith(scaleOut(targetScale = 0.78f, animationSpec = tween(120)) + fadeOut(tween(120)))
+                                },
+                                label = "send_or_mic_button"
+                            ) { hasText ->
+                                if (hasText) {
+                                    IconButton(
+                                        onClick = {
+                                            onSendMessage(inputText, "text", null)
+                                            inputText = ""
+                                        },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .minimumInteractiveComponentSize()
+                                            .background(SatElectricBlue, CircleShape)
+                                            .testTag("send_message_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.Send,
+                                            contentDescription = "Send Message",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                } else {
+                                    IconButton(
+                                        onClick = requestOrStartVoiceRecording,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .minimumInteractiveComponentSize()
+                                            .background(SatTeal, CircleShape)
+                                            .testTag("voice_record_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Mic,
+                                            contentDescription = "Record voice clip",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -960,69 +1209,154 @@ fun ChatScreen(
                     }
                 )
             }
-        } else {
-            LazyColumn(
-                state = listState,
+        } else if (isMessageSearchActive && trimmedSearchQuery.isNotBlank() && filteredMessages.isEmpty()) {
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
-                    .padding(horizontal = 12.dp)
+                    .testTag("chat_search_empty_state"),
+                contentAlignment = Alignment.Center
             ) {
-                item {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    RealtimeSecurityBadge()
-                    Spacer(modifier = Modifier.height(14.dp))
-                }
+                EmptyStateView(
+                    icon = Icons.Default.Search,
+                    title = stringResource(R.string.chat_search_no_results),
+                    message = "No messages matching \"$trimmedSearchQuery\" were found in this chat.",
+                    actionLabel = "Clear Search",
+                    onAction = { messageSearchQuery = "" }
+                )
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 12.dp)
+                ) {
+                    item {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        RealtimeSecurityBadge()
+                        Spacer(modifier = Modifier.height(14.dp))
+                    }
 
-                items(messages, key = { it.id }) { message ->
-                    MessageBubble(
-                        message = message,
-                        currentUserId = currentUserId,
-                        registeredUsers = registeredUsers,
-                        isOutgoing = message.senderId == currentUserId,
-                        isGroup = isGroup,
-                        onReply = { onSetReplyingTo(message) },
-                        onCopy = {
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            clipboard.setPrimaryClip(ClipData.newPlainText("Message", message.text))
-                            Toast.makeText(context, "Message copied to clipboard", Toast.LENGTH_SHORT).show()
-                        },
-                        onDelete = { onDeleteMessage(message) },
-                        onReport = {
-                            onReportUser(message.senderId, message.senderName)
-                        },
-                        onReact = { emoji -> onReactToMessage(message.id, emoji) },
-                        onImageClick = { fullScreenImageUri = it },
-                        onVideoClick = { fullScreenVideoUri = it },
-                        audioPlaybackState = audioPlaybackState,
-                        onToggleAudioPlay = { msg ->
-                            msg.attachmentUrl?.let { url ->
-                                voicePlayer.togglePlayPause(
-                                    messageId = msg.id,
-                                    attachmentUrl = url,
-                                    fallbackDurationSec = msg.durationSeconds,
-                                    scope = coroutineScope
+                    items(filteredMessages, key = { it.id }) { message ->
+                        val isOutgoingMsg = message.senderId == currentUserId
+                        val shouldAnimateEntrance = remember(message.id) {
+                            !initialMessageIds.contains(message.id)
+                        }
+                        val entranceProgress = remember(message.id) {
+                            Animatable(if (shouldAnimateEntrance) 0f else 1f)
+                        }
+                        LaunchedEffect(message.id) {
+                            if (shouldAnimateEntrance && entranceProgress.value < 1f) {
+                                entranceProgress.animateTo(
+                                    targetValue = 1f,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioLowBouncy,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
                                 )
                             }
-                        },
-                        onSeekAudio = { msg, posMs ->
-                            voicePlayer.seekTo(msg.id, posMs)
                         }
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                }
 
-                if (isSomeoneTyping) {
-                    item(key = "typing_bubble") {
-                        TypingIndicatorBubble(
-                            typingUserNames = typingUsers,
-                            modifier = Modifier.padding(bottom = 6.dp)
-                        )
+                        Column(
+                            modifier = Modifier
+                                .animateItem()
+                                .graphicsLayer {
+                                    val p = entranceProgress.value
+                                    alpha = p.coerceIn(0f, 1f)
+                                    val slideSign = if (isOutgoingMsg) 1f else -1f
+                                    translationX = slideSign * (1f - p) * 36f
+                                    val s = 0.94f + (0.06f * p)
+                                    scaleX = s
+                                    scaleY = s
+                                }
+                        ) {
+                            MessageBubble(
+                                message = message,
+                                currentUserId = currentUserId,
+                                registeredUsers = registeredUsers,
+                                isOutgoing = isOutgoingMsg,
+                                isGroup = isGroup,
+                                onReply = { onSetReplyingTo(message) },
+                                onCopy = {
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    clipboard.setPrimaryClip(ClipData.newPlainText("Message", message.text))
+                                    Toast.makeText(context, "Message copied to clipboard", Toast.LENGTH_SHORT).show()
+                                },
+                                onDelete = { onDeleteMessage(message) },
+                                onReport = {
+                                    onReportUser(message.senderId, message.senderName)
+                                },
+                                onReact = { emoji -> onReactToMessage(message.id, emoji) },
+                                onImageClick = { fullScreenImageUri = it },
+                                onVideoClick = { fullScreenVideoUri = it },
+                                audioPlaybackState = audioPlaybackState,
+                                onToggleAudioPlay = { msg ->
+                                    msg.attachmentUrl?.let { url ->
+                                        voicePlayer.togglePlayPause(
+                                            messageId = msg.id,
+                                            attachmentUrl = url,
+                                            fallbackDurationSec = msg.durationSeconds,
+                                            scope = coroutineScope
+                                        )
+                                    }
+                                },
+                                onSeekAudio = { msg, posMs ->
+                                    voicePlayer.seekTo(msg.id, posMs)
+                                },
+                                highlightQuery = if (isMessageSearchActive) trimmedSearchQuery else "",
+                                isSearchHighlighted = (message.id == activeMatchedMessageId)
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                        }
+                    }
+
+                    if (isSomeoneTyping) {
+                        item(key = "typing_bubble") {
+                            TypingIndicatorBubble(
+                                typingUserNames = typingUsers,
+                                modifier = Modifier
+                                    .animateItem()
+                                    .padding(bottom = 6.dp)
+                            )
+                        }
+                    }
+
+                    item {
+                        Spacer(modifier = Modifier.height(8.dp))
                     }
                 }
 
-                item {
-                    Spacer(modifier = Modifier.height(8.dp))
+                AnimatedVisibility(
+                    visible = showScrollToBottom,
+                    enter = fadeIn() + scaleIn(initialScale = 0.8f),
+                    exit = fadeOut() + scaleOut(targetScale = 0.8f),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 16.dp, bottom = 14.dp)
+                ) {
+                    SmallFloatingActionButton(
+                        onClick = {
+                            coroutineScope.launch {
+                                val target = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
+                                listState.animateScrollToItem(target)
+                            }
+                        },
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        contentColor = SatElectricBlue,
+                        shape = CircleShape,
+                        modifier = Modifier.testTag("scroll_to_bottom_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowDown,
+                            contentDescription = "Scroll to latest message"
+                        )
+                    }
                 }
             }
         }
@@ -1670,6 +2004,123 @@ fun GroupParticipantsDialog(
                     Text("Done")
                 }
             }
+        }
+    }
+}
+
+private fun messageMatchesSearchQuery(message: Message, query: String): Boolean {
+    if (query.isBlank()) return true
+    if (message.deleted) return false
+    return message.text.contains(query, ignoreCase = true) ||
+        message.senderName.contains(query, ignoreCase = true) ||
+        (message.fileName?.contains(query, ignoreCase = true) == true) ||
+        (message.replyToText?.contains(query, ignoreCase = true) == true) ||
+        (message.replyToSender?.contains(query, ignoreCase = true) == true)
+}
+
+@Composable
+private fun InChatMessageSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    matchCount: Int,
+    activeIndex: Int,
+    onPreviousMatch: () -> Unit,
+    onNextMatch: () -> Unit,
+    onClear: () -> Unit,
+    onClose: () -> Unit
+) {
+    val trimmed = query.trim()
+    val countLabel = when {
+        trimmed.isBlank() -> ""
+        matchCount == 0 -> "0/0"
+        else -> "${activeIndex + 1}/$matchCount"
+    }
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    placeholder = { Text(stringResource(R.string.chat_search_placeholder), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    leadingIcon = {
+                        Icon(imageVector = Icons.Default.Search, contentDescription = null, tint = SatTeal)
+                    },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) {
+                            IconButton(
+                                onClick = onClear,
+                                modifier = Modifier.testTag("chat_search_clear_button")
+                            ) {
+                                Icon(imageVector = Icons.Default.Close, contentDescription = "Clear search")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("chat_message_search_input")
+                )
+
+                if (countLabel.isNotBlank()) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (matchCount > 0) SatElectricBlue.copy(alpha = 0.16f) else SatErrorRed.copy(alpha = 0.15f),
+                        modifier = Modifier.testTag("chat_search_match_count")
+                    ) {
+                        Text(
+                            text = countLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (matchCount > 0) SatElectricBlue else SatErrorRed,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = onPreviousMatch,
+                    enabled = matchCount > 0,
+                    modifier = Modifier.testTag("chat_search_prev_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.KeyboardArrowUp,
+                        contentDescription = "Previous match"
+                    )
+                }
+
+                IconButton(
+                    onClick = onNextMatch,
+                    enabled = matchCount > 0,
+                    modifier = Modifier.testTag("chat_search_next_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.KeyboardArrowDown,
+                        contentDescription = "Next match"
+                    )
+                }
+
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.testTag("chat_search_close_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Close search"
+                    )
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
         }
     }
 }

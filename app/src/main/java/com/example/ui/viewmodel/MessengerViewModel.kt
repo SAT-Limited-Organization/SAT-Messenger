@@ -22,10 +22,16 @@ import com.example.data.model.PrivacySettings
 import com.example.data.model.StatusItem
 import com.example.data.model.UserProfile
 import com.example.BuildConfig
+import com.example.calling.CallMediaController
+import com.example.calling.CallMediaState
+import com.example.data.model.CallSession
+import com.example.data.model.CallStatus
+import com.example.data.model.CallType
 import com.example.data.repository.AppUpdateRepository
 import com.example.data.repository.AppUpdateUiState
 import com.example.data.repository.AuthRepository
 import com.example.data.repository.AuthUiState
+import com.example.data.repository.CallRepository
 import com.example.data.repository.ChatRepository
 import com.example.data.repository.DeviceContactInfo
 import com.example.data.repository.DeviceContactMatch
@@ -36,22 +42,32 @@ import com.example.data.repository.SatAiMode
 import com.example.data.repository.SatAiRepository
 import com.example.data.repository.SatAiUiState
 import com.example.data.repository.SocialFeaturesRepository
+import com.example.data.repository.ThemePreferencesRepository
 import com.example.data.repository.UserRepository
 import com.example.data.service.ContactDiscoveryService
 import com.example.data.service.FindFriendsDirectoryState
 import com.example.notifications.AppNotificationManager
+import com.example.ui.theme.ThemeMode
+import com.example.util.SecondaryUsernameAvailability
+import com.example.util.UsernamePolicy
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.webrtc.EglBase
+import org.webrtc.SurfaceViewRenderer
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 enum class ScreenState {
     CHATS,
@@ -73,13 +89,23 @@ class MessengerViewModel(
     private val satAiRepository: SatAiRepository = SatAiRepository(),
     private val appUpdateRepository: AppUpdateRepository = AppUpdateRepository(),
     private val deviceContactsRepository: DeviceContactsRepository = DeviceContactsRepository(),
-    private val contactDiscoveryService: ContactDiscoveryService = ContactDiscoveryService()
+    private val contactDiscoveryService: ContactDiscoveryService = ContactDiscoveryService(),
+    private val themePreferencesRepository: ThemePreferencesRepository = ThemePreferencesRepository(context),
+    private val callRepository: CallRepository = CallRepository(context),
+    private val callMediaController: CallMediaController = CallMediaController(context)
 ) : ViewModel() {
 
     private val appContext = context.applicationContext
     private val notificationPrefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     val authState: StateFlow<AuthUiState> = authRepository.authState
+
+    val themeMode: StateFlow<ThemeMode> = themePreferencesRepository.themeModeFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = ThemeMode.SYSTEM
+        )
 
     private val _currentScreen = MutableStateFlow(ScreenState.CHATS)
     val currentScreen: StateFlow<ScreenState> = _currentScreen.asStateFlow()
@@ -98,6 +124,18 @@ class MessengerViewModel(
 
     private val _directoryUsers = MutableStateFlow<List<UserProfile>>(emptyList())
     val directoryUsers: StateFlow<List<UserProfile>> = _directoryUsers.asStateFlow()
+
+    private val _isSyncingDirectory = MutableStateFlow(false)
+    val isSyncingDirectory: StateFlow<Boolean> = _isSyncingDirectory.asStateFlow()
+
+    private val _isDirectoryFromCache = MutableStateFlow(false)
+    val isDirectoryFromCache: StateFlow<Boolean> = _isDirectoryFromCache.asStateFlow()
+
+    private val _directoryLastSyncedAtMs = MutableStateFlow<Long?>(null)
+    val directoryLastSyncedAtMs: StateFlow<Long?> = _directoryLastSyncedAtMs.asStateFlow()
+
+    private val _directorySyncError = MutableStateFlow<String?>(null)
+    val directorySyncError: StateFlow<String?> = _directorySyncError.asStateFlow()
 
     private val _savedContacts = MutableStateFlow<List<ContactEntry>>(emptyList())
     val savedContacts: StateFlow<List<ContactEntry>> = _savedContacts.asStateFlow()
@@ -125,6 +163,14 @@ class MessengerViewModel(
 
     private val _secondaryUsernameFeedback = MutableStateFlow<Pair<Boolean, String>?>(null)
     val secondaryUsernameFeedback: StateFlow<Pair<Boolean, String>?> = _secondaryUsernameFeedback.asStateFlow()
+
+    private val _isUpdatingSecondaryUsername = MutableStateFlow(false)
+    val isUpdatingSecondaryUsername: StateFlow<Boolean> = _isUpdatingSecondaryUsername.asStateFlow()
+
+    private val _secondaryUsernameAvailability =
+        MutableStateFlow<SecondaryUsernameAvailability>(SecondaryUsernameAvailability.Idle)
+    val secondaryUsernameAvailability: StateFlow<SecondaryUsernameAvailability> =
+        _secondaryUsernameAvailability.asStateFlow()
 
     private val _statuses = MutableStateFlow<List<StatusItem>>(emptyList())
     val statuses: StateFlow<List<StatusItem>> = _statuses.asStateFlow()
@@ -232,13 +278,37 @@ class MessengerViewModel(
     private val _showUpdatePromptDialog = MutableStateFlow(false)
     val showUpdatePromptDialog: StateFlow<Boolean> = _showUpdatePromptDialog.asStateFlow()
 
+    // Voice & Video Calling states
+    private val _calls = MutableStateFlow<List<CallSession>>(emptyList())
+    val calls: StateFlow<List<CallSession>> = _calls.asStateFlow()
+
+    private val _activeCall = MutableStateFlow<CallSession?>(null)
+    val activeCall: StateFlow<CallSession?> = _activeCall.asStateFlow()
+
+    private val _incomingCall = MutableStateFlow<CallSession?>(null)
+    val incomingCall: StateFlow<CallSession?> = _incomingCall.asStateFlow()
+
+    val callMediaState: StateFlow<CallMediaState> = callMediaController.mediaState
+
     private var messagesJob: Job? = null
     private var chatsJob: Job? = null
     private var profileJob: Job? = null
     private var activeChatJob: Job? = null
+    private var directoryJob: Job? = null
+    private var directoryRefreshJob: Job? = null
+    private var usernameAvailabilityJob: Job? = null
     private var satAiJob: Job? = null
     private var updateCheckJob: Job? = null
     private var friendRequestsJob: Job? = null
+    private var callsJob: Job? = null
+    private var activeCallCandidatesJob: Job? = null
+    private var callRingTimeoutJob: Job? = null
+    private var pendingCallAction: Pair<String, String?>? = null
+    private var lastNotifiedIncomingCallId: String? = null
+    private var preparedCallMediaId: String? = null
+    private var offerSentCallId: String? = null
+    private var remoteAnswerAppliedCallId: String? = null
+    private var answerSentCallId: String? = null
     private val chatMessageListeners = mutableMapOf<String, Job>()
     private val localPinOverrides = mutableMapOf<String, Boolean>()
 
@@ -417,20 +487,37 @@ class MessengerViewModel(
             }
         }
 
-        // Observe colleague & friend directory
-        viewModelScope.launch {
-            userRepository.searchUsers("").collectLatest { users ->
-                val filtered = users.filter { it.userId != uid }
-                _directoryUsers.value = filtered
-                val recorrelated = contactDiscoveryService.recorrelateWithRegisteredUsers(
-                    registeredUsers = filtered,
-                    currentUserId = uid
-                )
-                if (recorrelated.isNotEmpty() || _deviceContactMatches.value.isNotEmpty()) {
-                    _deviceContactMatches.value = recorrelated.associate { it.user.userId to it.toDeviceContactMatch() }
+        // Hydrate cached directory immediately so synced registered users remain visible offline
+        val cachedUsers = userRepository.loadCachedDirectoryUsers(uid).filter { it.userId != uid }
+        if (cachedUsers.isNotEmpty()) {
+            _directoryUsers.value = cachedUsers
+            _isDirectoryFromCache.value = true
+            _directoryLastSyncedAtMs.value = userRepository.getLastDirectorySyncTimeMs(uid)
+        }
+
+        // Observe colleague & friend directory in real time (and keep cached users on offline/error)
+        directoryJob?.cancel()
+        directoryJob = viewModelScope.launch {
+            userRepository.observeDirectoryUsers().collectLatest { event ->
+                val filtered = event.users.filter { it.userId != uid }
+                if (filtered.isNotEmpty() || (event.errorMessage == null && !event.isFromCache)) {
+                    _directoryUsers.value = filtered
+                    val recorrelated = contactDiscoveryService.recorrelateWithRegisteredUsers(
+                        registeredUsers = filtered,
+                        currentUserId = uid
+                    )
+                    if (recorrelated.isNotEmpty() || _deviceContactMatches.value.isNotEmpty()) {
+                        _deviceContactMatches.value = recorrelated.associate { it.user.userId to it.toDeviceContactMatch() }
+                    }
+                }
+                _isDirectoryFromCache.value = event.isFromCache
+                _directorySyncError.value = event.errorMessage
+                if (!event.isFromCache && event.errorMessage == null) {
+                    _directoryLastSyncedAtMs.value = System.currentTimeMillis()
                 }
             }
         }
+        refreshDirectoryUsers(silent = true)
 
         // Observe saved contacts (friends / pinned colleagues)
         viewModelScope.launch {
@@ -498,6 +585,15 @@ class MessengerViewModel(
             }
         }
 
+        // Observe Calls for real-time signaling & Call History
+        callsJob?.cancel()
+        callsJob = viewModelScope.launch {
+            callRepository.observeUserCalls(uid).collectLatest { list ->
+                _calls.value = list
+                reconcileIncomingAndActiveCalls(uid, list)
+            }
+        }
+
         // Handle pending deep-link invite if received prior to auth
         _pendingDeepLinkInviteCode.value?.let { code ->
             _pendingDeepLinkInviteCode.value = null
@@ -510,27 +606,43 @@ class MessengerViewModel(
         chatsJob?.cancel()
         profileJob?.cancel()
         activeChatJob?.cancel()
+        directoryJob?.cancel()
+        directoryRefreshJob?.cancel()
+        usernameAvailabilityJob?.cancel()
         satAiJob?.cancel()
         friendRequestsJob?.cancel()
+        callsJob?.cancel()
+        cleanupActiveCallMediaSession()
         chatMessageListeners.values.forEach { it.cancel() }
         chatMessageListeners.clear()
         notifiedMessageIds.clear()
         localPinOverrides.clear()
+        lastNotifiedIncomingCallId = null
+        pendingCallAction = null
         contactDiscoveryService.stopObservingContacts()
         contactDiscoveryService.clear()
         appNotificationManager.cancelAll()
         _unreadCounts.value = emptyMap()
         _totalUnreadCount.value = 0
         _inAppNotification.value = null
+        _calls.value = emptyList()
+        _activeCall.value = null
+        _incomingCall.value = null
         _chats.value = emptyList()
         _messages.value = emptyList()
         _directoryUsers.value = emptyList()
+        _isSyncingDirectory.value = false
+        _isDirectoryFromCache.value = false
+        _directoryLastSyncedAtMs.value = null
+        _directorySyncError.value = null
         _savedContacts.value = emptyList()
         _friendRequests.value = emptyList()
         _deviceContactMatches.value = emptyMap()
         _deviceContactsScannedCount.value = 0
         _isSyncingDeviceContacts.value = false
         _secondaryUsernameFeedback.value = null
+        _isUpdatingSecondaryUsername.value = false
+        _secondaryUsernameAvailability.value = SecondaryUsernameAvailability.Idle
         _userProfile.value = null
         _activeChat.value = null
         _activeChannel.value = null
@@ -561,8 +673,11 @@ class MessengerViewModel(
 
     fun navigateTo(screen: ScreenState) {
         _currentScreen.value = screen
-        if (screen == ScreenState.PROFILE && _appUpdateState.value is AppUpdateUiState.Idle) {
-            checkForAppUpdates(userInitiated = false)
+        if (screen == ScreenState.PROFILE) {
+            clearSecondaryUsernameFeedback()
+            if (_appUpdateState.value is AppUpdateUiState.Idle) {
+                checkForAppUpdates(userInitiated = false)
+            }
         }
     }
 
@@ -893,6 +1008,76 @@ class MessengerViewModel(
             viewModelScope.launch {
                 userRepository.updatePresence(inForeground)
             }
+            if (inForeground) {
+                refreshDirectoryUsers(silent = true)
+            }
+        }
+    }
+
+    fun refreshDirectoryUsers(silent: Boolean = false) {
+        val currentUser = (authState.value as? AuthUiState.Authenticated)?.user ?: Firebase.auth.currentUser
+        val uid = currentUser?.uid ?: return
+        directoryRefreshJob?.cancel()
+        directoryRefreshJob = viewModelScope.launch {
+            _isSyncingDirectory.value = true
+            try {
+                val resolvedEmail = currentUser.email?.takeIf { it.isNotBlank() }
+                    ?: currentUser.providerData.firstNotNullOfOrNull { it.email?.takeIf { e -> e.isNotBlank() } }
+                    ?: ""
+                val displayName = currentUser.displayName?.takeIf { it.isNotBlank() }
+                    ?: resolvedEmail.substringBefore("@").takeIf { it.isNotBlank() }
+                    ?: "SAT Member"
+                userRepository.ensureProfileSynced(
+                    UserProfile(
+                        userId = uid,
+                        displayName = displayName,
+                        email = resolvedEmail,
+                        avatarUrl = currentUser.photoUrl?.toString(),
+                        availabilityStatus = AvailabilityStatus.AVAILABLE.label,
+                        isOnline = true
+                    )
+                )
+                val fetched = userRepository.fetchAllDirectoryUsers(preferServer = true)
+                val filtered = fetched.filter { it.userId != uid }
+                if (filtered.isNotEmpty()) {
+                    _directoryUsers.value = filtered
+                    val recorrelated = contactDiscoveryService.recorrelateWithRegisteredUsers(
+                        registeredUsers = filtered,
+                        currentUserId = uid
+                    )
+                    if (recorrelated.isNotEmpty() || _deviceContactMatches.value.isNotEmpty()) {
+                        _deviceContactMatches.value = recorrelated.associate { it.user.userId to it.toDeviceContactMatch() }
+                    }
+                }
+                val lastSynced = userRepository.getLastDirectorySyncTimeMs(uid)
+                if (lastSynced != null) {
+                    _directoryLastSyncedAtMs.value = lastSynced
+                    _isDirectoryFromCache.value = false
+                    _directorySyncError.value = null
+                } else if (filtered.isNotEmpty()) {
+                    _isDirectoryFromCache.value = true
+                }
+                if (!silent) {
+                    _toastMessage.value = if (filtered.isNotEmpty()) {
+                        "Synced ${filtered.size} registered user(s)."
+                    } else {
+                        "Directory synced. No other registered users found yet."
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _directorySyncError.value = e.localizedMessage
+                if (!silent) {
+                    _toastMessage.value = if (_directoryUsers.value.isNotEmpty()) {
+                        "Offline: showing ${_directoryUsers.value.size} synced user(s)."
+                    } else {
+                        "Could not sync registered users right now."
+                    }
+                }
+            } finally {
+                _isSyncingDirectory.value = false
+            }
         }
     }
 
@@ -927,6 +1112,7 @@ class MessengerViewModel(
 
     fun openNewChatDialog() {
         _showNewChatDialog.value = true
+        refreshDirectoryUsers(silent = true)
     }
 
     fun closeNewChatDialog() {
@@ -977,6 +1163,7 @@ class MessengerViewModel(
 
     fun openUserSearchDialog() {
         _showUserSearchDialog.value = true
+        refreshDirectoryUsers(silent = true)
     }
 
     fun closeUserSearchDialog() {
@@ -1010,23 +1197,107 @@ class MessengerViewModel(
         }
     }
 
-    fun updateSecondaryUsername(rawUsername: String) {
-        _secondaryUsernameFeedback.value = null
-        viewModelScope.launch {
-            val result = userRepository.updateSecondaryUsername(rawUsername)
-            result.onSuccess { eval ->
-                val remainingNote = if (eval.nextLastChangedAtMs == null) {
-                    "Secondary username @${eval.normalizedUsername} claimed! You can change it up to 3 times on an active change day (10-day cooldown between change windows)."
+    fun checkSecondaryUsernameAvailability(rawUsername: String) {
+        usernameAvailabilityJob?.cancel()
+        val normalized = UsernamePolicy.normalize(rawUsername)
+        if (normalized.isBlank()) {
+            _secondaryUsernameAvailability.value = SecondaryUsernameAvailability.Idle
+            return
+        }
+        if (!UsernamePolicy.isValidFormat(normalized)) {
+            _secondaryUsernameAvailability.value = SecondaryUsernameAvailability.Invalid(
+                "Use 3–30 chars: letters, numbers, '.' or '_' (no '..' and cannot start/end with '.' or '_')."
+            )
+            return
+        }
+        val currentHandle = _userProfile.value?.secondaryUsername?.trim()
+        if (currentHandle != null && currentHandle == normalized) {
+            _secondaryUsernameAvailability.value = SecondaryUsernameAvailability.Current(normalized)
+            return
+        }
+        _secondaryUsernameAvailability.value = SecondaryUsernameAvailability.Checking(normalized)
+        usernameAvailabilityJob = viewModelScope.launch {
+            delay(320L)
+            val result = userRepository.checkSecondaryUsernameAvailability(normalized)
+            result.onSuccess { available ->
+                _secondaryUsernameAvailability.value = if (available) {
+                    SecondaryUsernameAvailability.Available(normalized)
                 } else {
-                    "Secondary username updated to @${eval.normalizedUsername}. ${eval.remainingChangesTodayAfterSave} change(s) remaining today."
+                    SecondaryUsernameAvailability.Taken(normalized)
                 }
-                _secondaryUsernameFeedback.value = true to remainingNote
-                _toastMessage.value = "Username updated to @${eval.normalizedUsername}."
-            }.onFailure { err ->
-                val message = err.localizedMessage?.takeIf { it.isNotBlank() }
-                    ?: "Could not update secondary username."
-                _secondaryUsernameFeedback.value = false to message
-                _toastMessage.value = message
+            }.onFailure {
+                _secondaryUsernameAvailability.value =
+                    SecondaryUsernameAvailability.UnverifiedOffline(normalized)
+            }
+        }
+    }
+
+    fun updateSecondaryUsername(rawUsername: String) {
+        if (_isUpdatingSecondaryUsername.value) return
+        _secondaryUsernameFeedback.value = null
+        _isUpdatingSecondaryUsername.value = true
+        viewModelScope.launch {
+            try {
+                val result = userRepository.updateSecondaryUsername(rawUsername)
+                result.onSuccess { eval ->
+                    _userProfile.update { current ->
+                        current?.copy(
+                            secondaryUsername = eval.normalizedUsername,
+                            secondaryUsernameLower = eval.normalizedLower,
+                            secondaryUsernameDayKey = eval.nextDayKey,
+                            secondaryUsernameChangesInDay = eval.nextChangesInDay,
+                            secondaryUsernameLastChangedAtMs = eval.nextLastChangedAtMs
+                                ?: current.secondaryUsernameLastChangedAtMs
+                        )
+                    }
+                    _secondaryUsernameAvailability.value =
+                        SecondaryUsernameAvailability.Current(eval.normalizedUsername)
+                    val remainingNote = if (eval.nextLastChangedAtMs == null) {
+                        "Secondary username @${eval.normalizedUsername} claimed! You can change it up to 3 times on an active change day (10-day cooldown between change windows)."
+                    } else {
+                        "Secondary username updated to @${eval.normalizedUsername}. ${eval.remainingChangesTodayAfterSave} change(s) remaining today."
+                    }
+                    _secondaryUsernameFeedback.value = true to remainingNote
+                    _toastMessage.value = "Username updated to @${eval.normalizedUsername}."
+                    refreshDirectoryUsers(silent = true)
+                }.onFailure { err ->
+                    val message = err.localizedMessage?.takeIf { it.isNotBlank() }
+                        ?: "Could not update secondary username."
+                    _secondaryUsernameFeedback.value = false to message
+                    _toastMessage.value = message
+                }
+            } finally {
+                _isUpdatingSecondaryUsername.value = false
+            }
+        }
+    }
+
+    fun clearSecondaryUsername() {
+        if (_isUpdatingSecondaryUsername.value) return
+        _secondaryUsernameFeedback.value = null
+        _isUpdatingSecondaryUsername.value = true
+        viewModelScope.launch {
+            try {
+                val result = userRepository.clearSecondaryUsername()
+                result.onSuccess {
+                    _userProfile.update { current ->
+                        current?.copy(
+                            secondaryUsername = null,
+                            secondaryUsernameLower = null
+                        )
+                    }
+                    _secondaryUsernameAvailability.value = SecondaryUsernameAvailability.Idle
+                    _secondaryUsernameFeedback.value = true to "Secondary username removed and released."
+                    _toastMessage.value = "Secondary username removed."
+                    refreshDirectoryUsers(silent = true)
+                }.onFailure { err ->
+                    val message = err.localizedMessage?.takeIf { it.isNotBlank() }
+                        ?: "Could not remove secondary username."
+                    _secondaryUsernameFeedback.value = false to message
+                    _toastMessage.value = message
+                }
+            } finally {
+                _isUpdatingSecondaryUsername.value = false
             }
         }
     }
@@ -1037,6 +1308,7 @@ class MessengerViewModel(
 
     fun openFindFriends() {
         _currentScreen.value = ScreenState.FIND_FRIENDS
+        refreshDirectoryUsers(silent = true)
         if (contactDiscoveryService.hasReadContactsPermission(appContext)) {
             syncDeviceContacts(appContext, silent = true)
         }
@@ -1705,10 +1977,25 @@ class MessengerViewModel(
         }
     }
 
+    private var lastSatAiBitmap: Bitmap? = null
+
     fun clearSatAiConversation() {
         satAiJob?.cancel()
+        lastSatAiBitmap = null
         _satAiMessages.value = emptyList()
         _satAiUiState.value = SatAiUiState.Idle
+    }
+
+    fun retryLastSatAiPrompt() {
+        val currentMessages = _satAiMessages.value
+        val lastUserMsg = currentMessages.lastOrNull { it.role == "user" } ?: return
+        val historyBeforeLastUser = currentMessages.dropLastWhile { it.role == "user" }
+        _satAiMessages.value = historyBeforeLastUser
+        sendSatAiPrompt(
+            prompt = lastUserMsg.text,
+            attachedImage = lastSatAiBitmap,
+            attachmentPreviewUri = lastUserMsg.attachmentPreviewUri
+        )
     }
 
     fun sendSatAiPrompt(
@@ -1719,6 +2006,7 @@ class MessengerViewModel(
         val trimmed = prompt.trim()
         if (trimmed.isBlank() && attachedImage == null) return
 
+        lastSatAiBitmap = attachedImage
         val priorHistory = _satAiMessages.value
         val displayPrompt = trimmed.ifBlank { "Analyze attached image" }
         val userMessage = SatAiMessage(
@@ -1819,11 +2107,412 @@ class MessengerViewModel(
         }
     }
 
+    fun setThemeMode(mode: ThemeMode) {
+        viewModelScope.launch {
+            themePreferencesRepository.setThemeMode(mode)
+        }
+    }
+
+    // Voice & Video Calling Actions
+    fun getCallEglContext(): EglBase.Context? = callMediaController.getEglContext()
+
+    fun attachCallLocalRenderer(renderer: SurfaceViewRenderer?) {
+        callMediaController.attachLocalRenderer(renderer)
+    }
+
+    fun attachCallRemoteRenderer(renderer: SurfaceViewRenderer?) {
+        callMediaController.attachRemoteRenderer(renderer)
+    }
+
+    fun startVoiceCallWithUser(targetUser: UserProfile, chatId: String? = null) {
+        startCallWithUser(targetUser = targetUser, isVideo = false, chatId = chatId)
+    }
+
+    fun startVideoCallWithUser(targetUser: UserProfile, chatId: String? = null) {
+        startCallWithUser(targetUser = targetUser, isVideo = true, chatId = chatId)
+    }
+
+    fun startCallFromActiveChat(isVideo: Boolean) {
+        val uid = authRepository.currentUser?.uid ?: return
+        val chat = _activeChat.value ?: return
+        if (chat.type == "group") {
+            _toastMessage.value = "1-on-1 calling is supported in direct conversations."
+            return
+        }
+        val peerId = chat.memberIds.firstOrNull { it != uid }
+        if (peerId.isNullOrBlank()) {
+            _toastMessage.value = "No recipient found in this conversation."
+            return
+        }
+        val dirUser = _directoryUsers.value.firstOrNull { it.userId == peerId }
+        val fallbackName = chat.participantNames[peerId]?.takeIf { it.isNotBlank() } ?: "Colleague"
+        val peerProfile = dirUser ?: UserProfile(userId = peerId, displayName = fallbackName)
+        startCallWithUser(targetUser = peerProfile, isVideo = isVideo, chatId = chat.id)
+    }
+
+    private fun startCallWithUser(
+        targetUser: UserProfile,
+        isVideo: Boolean,
+        chatId: String? = null
+    ) {
+        val currentUser = authRepository.currentUser ?: return
+        val uid = currentUser.uid
+        if (targetUser.userId.isBlank() || targetUser.userId == uid) {
+            _toastMessage.value = "Select another colleague to call."
+            return
+        }
+        if (_activeCall.value != null) {
+            _toastMessage.value = "You are already on a call."
+            return
+        }
+
+        val myProfile = _userProfile.value
+        val callerName = myProfile?.username?.takeIf { it.isNotBlank() }
+            ?: currentUser.displayName?.takeIf { it.isNotBlank() }
+            ?: currentUser.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
+            ?: "SAT Member"
+        val callerAvatar = myProfile?.avatarUrl ?: currentUser.photoUrl?.toString()
+        val resolvedChatId = chatId ?: _chats.value.firstOrNull { chat ->
+            chat.type != "group" && chat.memberIds.containsAll(listOf(uid, targetUser.userId))
+        }?.id
+
+        viewModelScope.launch {
+            val result = callRepository.startCall(
+                calleeId = targetUser.userId,
+                calleeName = targetUser.username,
+                calleeAvatarUrl = targetUser.avatarUrl,
+                callerName = callerName,
+                callerAvatarUrl = callerAvatar,
+                callType = if (isVideo) CallType.VIDEO else CallType.AUDIO,
+                chatId = resolvedChatId
+            )
+            result.onSuccess { session ->
+                _incomingCall.value = null
+                _activeCall.value = session
+                callMediaController.startOutgoingRingback()
+                prepareAndSignalCall(session, isCaller = true, currentUserId = uid)
+                if (_systemNotificationsEnabled.value) {
+                    appNotificationManager.showOngoingCallNotification(
+                        callId = session.id,
+                        peerName = session.peerName(uid),
+                        isVideoCall = isVideo
+                    )
+                }
+                startRingTimeout(session.id)
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Unable to place call."
+            }
+        }
+    }
+
+    fun acceptIncomingCall(callId: String? = null) {
+        val uid = authRepository.currentUser?.uid ?: return
+        val target = callId?.let { id ->
+            _calls.value.firstOrNull { it.id == id } ?: _incomingCall.value?.takeIf { it.id == id }
+        } ?: _incomingCall.value ?: return
+
+        callMediaController.stopRingtones()
+        appNotificationManager.cancelCallNotification(target.id)
+        _incomingCall.value = null
+        _activeCall.value = target.copy(status = CallStatus.ACTIVE.raw)
+
+        if (_systemNotificationsEnabled.value) {
+            appNotificationManager.showOngoingCallNotification(
+                callId = target.id,
+                peerName = target.peerName(uid),
+                isVideoCall = target.isVideoCall()
+            )
+        }
+
+        prepareAndSignalCall(target, isCaller = false, currentUserId = uid)
+
+        val acceptSent = AtomicBoolean(false)
+        val offerSdp = target.offerSdp
+        if (!offerSdp.isNullOrBlank() && answerSentCallId != target.id) {
+            answerSentCallId = target.id
+            callMediaController.setRemoteOfferAndCreateAnswer(offerSdp) { answerSdp ->
+                if (acceptSent.compareAndSet(false, true)) {
+                    viewModelScope.launch {
+                        callRepository.acceptCall(target.id, answerSdp)
+                    }
+                }
+            }
+            // Fallback in case WebRTC native engine is unavailable or slow
+            viewModelScope.launch {
+                delay(1200L)
+                if (acceptSent.compareAndSet(false, true)) {
+                    callRepository.acceptCall(target.id, null)
+                }
+            }
+        } else {
+            if (acceptSent.compareAndSet(false, true)) {
+                viewModelScope.launch {
+                    callRepository.acceptCall(target.id, null)
+                }
+            }
+        }
+    }
+
+    fun declineIncomingCall(callId: String? = null) {
+        val target = callId?.let { id ->
+            _calls.value.firstOrNull { it.id == id } ?: _incomingCall.value?.takeIf { it.id == id }
+        } ?: _incomingCall.value ?: return
+
+        callMediaController.stopRingtones()
+        appNotificationManager.cancelCallNotification(target.id)
+        if (_incomingCall.value?.id == target.id) {
+            _incomingCall.value = null
+        }
+        viewModelScope.launch {
+            callRepository.declineCall(target.id)
+        }
+    }
+
+    fun endActiveCall() {
+        val current = _activeCall.value ?: return
+        val status = current.resolvedStatus()
+        val elapsedSeconds = if (status == CallStatus.ACTIVE) {
+            val answeredMs = current.answeredAt?.toDate()?.time
+            if (answeredMs != null) {
+                ((System.currentTimeMillis() - answeredMs) / 1000L).toInt().coerceAtLeast(1)
+            } else {
+                1
+            }
+        } else {
+            0
+        }
+        cleanupActiveCallMediaSession()
+        appNotificationManager.cancelCallNotification(current.id)
+        _activeCall.value = null
+
+        viewModelScope.launch {
+            callRepository.endCall(
+                callId = current.id,
+                finalStatus = CallStatus.ENDED,
+                durationSeconds = elapsedSeconds
+            )
+        }
+    }
+
+    fun toggleCallMute() {
+        val nextMuted = !callMediaController.mediaState.value.isMuted
+        callMediaController.setMuted(nextMuted)
+        val activeId = _activeCall.value?.id ?: return
+        viewModelScope.launch {
+            callRepository.setParticipantMediaState(activeId, isMuted = nextMuted)
+        }
+    }
+
+    fun toggleCallSpeaker() {
+        val nextSpeaker = !callMediaController.mediaState.value.isSpeakerOn
+        callMediaController.setSpeakerEnabled(nextSpeaker)
+    }
+
+    fun toggleCallCamera() {
+        val nextEnabled = !callMediaController.mediaState.value.isCameraEnabled
+        callMediaController.setCameraEnabled(nextEnabled)
+        val activeId = _activeCall.value?.id ?: return
+        viewModelScope.launch {
+            callRepository.setParticipantMediaState(activeId, isVideoDisabled = !nextEnabled)
+        }
+    }
+
+    fun switchCallCamera() {
+        callMediaController.switchCamera()
+    }
+
+    fun deleteCallLog(callId: String) {
+        viewModelScope.launch {
+            callRepository.deleteCallHistoryEntry(callId).onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Cannot delete an active call."
+            }
+        }
+    }
+
+    fun handleCallNotificationIntent(callId: String, action: String?) {
+        val uid = authRepository.currentUser?.uid
+        if (uid == null) {
+            pendingCallAction = callId to action
+            return
+        }
+        val known = _calls.value.firstOrNull { it.id == callId }
+        if (known == null) {
+            pendingCallAction = callId to action
+            return
+        }
+        when (action) {
+            AppNotificationManager.ACTION_ACCEPT_CALL -> acceptIncomingCall(callId)
+            AppNotificationManager.ACTION_DECLINE_CALL -> declineIncomingCall(callId)
+            AppNotificationManager.ACTION_END_CALL -> {
+                if (_activeCall.value?.id == callId) {
+                    endActiveCall()
+                }
+            }
+            else -> {
+                if (known.resolvedStatus() == CallStatus.RINGING && known.calleeId == uid) {
+                    _incomingCall.value = known
+                } else if (!known.isTerminal()) {
+                    _activeCall.value = known
+                }
+            }
+        }
+    }
+
+    private fun prepareAndSignalCall(
+        session: CallSession,
+        isCaller: Boolean,
+        currentUserId: String
+    ) {
+        val hasMic = ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasCam = ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        val role = if (isCaller) "caller" else "callee"
+
+        if (preparedCallMediaId != session.id) {
+            preparedCallMediaId = session.id
+            callMediaController.prepareCallMedia(
+                callId = session.id,
+                isVideoCall = session.isVideoCall(),
+                hasMicPermission = hasMic,
+                hasCameraPermission = hasCam
+            ) { sdpMid, sdpMLineIndex, candidate ->
+                viewModelScope.launch {
+                    callRepository.addIceCandidate(
+                        callId = session.id,
+                        role = role,
+                        sdpMid = sdpMid,
+                        sdpMLineIndex = sdpMLineIndex,
+                        candidate = candidate,
+                        participantIds = session.participantIds
+                    )
+                }
+            }
+        }
+
+        if (isCaller && offerSentCallId != session.id) {
+            offerSentCallId = session.id
+            callMediaController.createOffer { offerSdp ->
+                viewModelScope.launch {
+                    callRepository.updateOfferSdp(session.id, offerSdp)
+                }
+            }
+        }
+
+        activeCallCandidatesJob?.cancel()
+        activeCallCandidatesJob = viewModelScope.launch {
+            callRepository.observeIceCandidates(session.id, currentUserId).collectLatest { candidates ->
+                callMediaController.applyRemoteCandidates(candidates, currentUserId)
+            }
+        }
+    }
+
+    private fun startRingTimeout(callId: String) {
+        callRingTimeoutJob?.cancel()
+        callRingTimeoutJob = viewModelScope.launch {
+            delay(45_000L)
+            val active = _activeCall.value
+            if (active != null && active.id == callId && active.resolvedStatus() == CallStatus.RINGING) {
+                val peerName = active.peerName(authRepository.currentUser?.uid ?: "")
+                cleanupActiveCallMediaSession()
+                appNotificationManager.cancelCallNotification(callId)
+                _activeCall.value = null
+                callRepository.endCall(callId, CallStatus.MISSED, 0)
+                _toastMessage.value = "No answer from $peerName."
+            }
+        }
+    }
+
+    private fun reconcileIncomingAndActiveCalls(uid: String, list: List<CallSession>) {
+        // Process any pending call notification intent once call list is hydrated
+        pendingCallAction?.let { (callId, action) ->
+            if (list.any { it.id == callId }) {
+                pendingCallAction = null
+                handleCallNotificationIntent(callId, action)
+            }
+        }
+
+        val currentActive = _activeCall.value
+        if (currentActive != null) {
+            val updated = list.firstOrNull { it.id == currentActive.id }
+            if (updated == null || updated.isTerminal()) {
+                val remoteStatus = updated?.resolvedStatus()
+                val peerName = currentActive.peerName(uid)
+                cleanupActiveCallMediaSession()
+                appNotificationManager.cancelCallNotification(currentActive.id)
+                _activeCall.value = null
+                if (remoteStatus == CallStatus.DECLINED && currentActive.callerId == uid) {
+                    _toastMessage.value = "$peerName declined the call."
+                } else if (remoteStatus == CallStatus.ENDED && updated.endedBy != uid) {
+                    _toastMessage.value = "$peerName ended the call."
+                }
+            } else {
+                _activeCall.value = updated
+                if (updated.resolvedStatus() == CallStatus.ACTIVE) {
+                    callRingTimeoutJob?.cancel()
+                    callMediaController.stopRingtones()
+                    if (updated.callerId == uid &&
+                        !updated.answerSdp.isNullOrBlank() &&
+                        remoteAnswerAppliedCallId != updated.id
+                    ) {
+                        remoteAnswerAppliedCallId = updated.id
+                        callMediaController.setRemoteAnswer(updated.answerSdp)
+                    }
+                }
+            }
+        }
+
+        val activeId = _activeCall.value?.id
+        val ringingIncoming = list.firstOrNull {
+            it.calleeId == uid &&
+                it.resolvedStatus() == CallStatus.RINGING &&
+                it.id != activeId
+        }
+
+        if (_activeCall.value == null && ringingIncoming != null) {
+            val previousId = _incomingCall.value?.id
+            _incomingCall.value = ringingIncoming
+            if (previousId != ringingIncoming.id) {
+                callMediaController.startIncomingRingtone()
+                if (lastNotifiedIncomingCallId != ringingIncoming.id && _systemNotificationsEnabled.value) {
+                    lastNotifiedIncomingCallId = ringingIncoming.id
+                    appNotificationManager.showIncomingCallNotification(
+                        callId = ringingIncoming.id,
+                        callerName = ringingIncoming.peerName(uid),
+                        isVideoCall = ringingIncoming.isVideoCall()
+                    )
+                }
+            }
+        } else if (_incomingCall.value != null) {
+            val prevIncoming = _incomingCall.value!!
+            callMediaController.stopRingtones()
+            appNotificationManager.cancelCallNotification(prevIncoming.id)
+            _incomingCall.value = null
+        }
+    }
+
+    private fun cleanupActiveCallMediaSession() {
+        callRingTimeoutJob?.cancel()
+        callRingTimeoutJob = null
+        activeCallCandidatesJob?.cancel()
+        activeCallCandidatesJob = null
+        preparedCallMediaId = null
+        offerSentCallId = null
+        answerSentCallId = null
+        remoteAnswerAppliedCallId = null
+        callMediaController.endMediaSession()
+    }
+
     fun clearToast() {
         _toastMessage.value = null
     }
 
     override fun onCleared() {
+        callMediaController.release()
         contactDiscoveryService.stopObservingContacts()
         super.onCleared()
     }

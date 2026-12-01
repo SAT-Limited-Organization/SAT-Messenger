@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.Person
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
@@ -17,7 +18,7 @@ import com.example.R
 /**
  * Manages Android system notifications posted to the device Notification Center.
  * Handles NotificationChannel registration (Android 8+), runtime POST_NOTIFICATIONS
- * permission checks (Android 13+), deep-link PendingIntents, and notification cancellation.
+ * permission checks (Android 13+), deep-link PendingIntents, CallStyle alerts, and cancellation.
  */
 class AppNotificationManager(private val context: Context) {
 
@@ -50,8 +51,20 @@ class AppNotificationManager(private val context: Context) {
                 setShowBadge(true)
             }
 
+            val callsChannel = NotificationChannel(
+                CHANNEL_CALLS_ID,
+                context.getString(R.string.notification_channel_calls_name),
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = context.getString(R.string.notification_channel_calls_desc)
+                enableLights(true)
+                enableVibration(true)
+                setShowBadge(true)
+            }
+
             manager.createNotificationChannel(messagesChannel)
             manager.createNotificationChannel(updatesChannel)
+            manager.createNotificationChannel(callsChannel)
         }
     }
 
@@ -123,6 +136,140 @@ class AppNotificationManager(private val context: Context) {
         }
     }
 
+    fun showIncomingCallNotification(
+        callId: String,
+        callerName: String,
+        isVideoCall: Boolean
+    ): Boolean {
+        if (!hasNotificationPermission()) return false
+        ensureNotificationChannels()
+
+        val notifId = notificationIdForCall(callId)
+        val safeCaller = callerName.ifBlank { context.getString(R.string.call_incoming_label) }
+        val openIntent = PendingIntent.getActivity(
+            context,
+            notifId,
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_CALL_ID, callId)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val acceptIntent = PendingIntent.getActivity(
+            context,
+            notifId + 1,
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_CALL_ID, callId)
+                putExtra(EXTRA_CALL_ACTION, ACTION_ACCEPT_CALL)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val declineIntent = PendingIntent.getActivity(
+            context,
+            notifId + 2,
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_CALL_ID, callId)
+                putExtra(EXTRA_CALL_ACTION, ACTION_DECLINE_CALL)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val person = Person.Builder()
+            .setName(safeCaller)
+            .setImportant(true)
+            .build()
+
+        val callStyle = NotificationCompat.CallStyle.forIncomingCall(person, declineIntent, acceptIntent)
+            .setIsVideo(isVideoCall)
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_CALLS_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(safeCaller)
+            .setContentText(
+                if (isVideoCall) "Incoming SAT Video Call" else "Incoming SAT Voice Call"
+            )
+            .setStyle(callStyle)
+            .addPerson(person)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setContentIntent(openIntent)
+            .setFullScreenIntent(openIntent, true)
+            .build()
+
+        return try {
+            NotificationManagerCompat.from(context).notify(notifId, notification)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun showOngoingCallNotification(
+        callId: String,
+        peerName: String,
+        isVideoCall: Boolean
+    ): Boolean {
+        if (!hasNotificationPermission()) return false
+        ensureNotificationChannels()
+
+        val notifId = notificationIdForCall(callId)
+        val safePeer = peerName.ifBlank { context.getString(R.string.app_name) }
+        val openIntent = PendingIntent.getActivity(
+            context,
+            notifId,
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_CALL_ID, callId)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val hangUpIntent = PendingIntent.getActivity(
+            context,
+            notifId + 3,
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_CALL_ID, callId)
+                putExtra(EXTRA_CALL_ACTION, ACTION_END_CALL)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val person = Person.Builder()
+            .setName(safePeer)
+            .setImportant(true)
+            .build()
+
+        val callStyle = NotificationCompat.CallStyle.forOngoingCall(person, hangUpIntent)
+            .setIsVideo(isVideoCall)
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_CALLS_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(safePeer)
+            .setContentText(if (isVideoCall) "Ongoing Video Call" else "Ongoing Voice Call")
+            .setStyle(callStyle)
+            .addPerson(person)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setOngoing(true)
+            .setSilent(true)
+            .setContentIntent(openIntent)
+            .build()
+
+        return try {
+            NotificationManagerCompat.from(context).notify(notifId, notification)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun cancelCallNotification(callId: String) {
+        NotificationManagerCompat.from(context).cancel(notificationIdForCall(callId))
+    }
+
     fun showBroadcastNotification(
         title: String,
         body: String,
@@ -179,12 +326,22 @@ class AppNotificationManager(private val context: Context) {
     companion object {
         const val CHANNEL_MESSAGES_ID = "sat_messages_channel"
         const val CHANNEL_UPDATES_ID = "sat_updates_channel"
+        const val CHANNEL_CALLS_ID = "sat_calls_channel"
         const val GROUP_MESSAGES = "sat_messenger_messages"
         const val EXTRA_CHAT_ID = "extra_chat_id"
+        const val EXTRA_CALL_ID = "extra_call_id"
+        const val EXTRA_CALL_ACTION = "extra_call_action"
+        const val ACTION_ACCEPT_CALL = "action_accept_call"
+        const val ACTION_DECLINE_CALL = "action_decline_call"
+        const val ACTION_END_CALL = "action_end_call"
         const val NOTIFICATION_ID_TEST = 9001
 
         fun notificationIdForChat(chatId: String): Int {
             return (chatId.hashCode() and 0x7FFFFFFF).coerceAtLeast(100)
+        }
+
+        fun notificationIdForCall(callId: String): Int {
+            return 50000 + (callId.hashCode() and 0x0FFF_FFFF)
         }
     }
 }

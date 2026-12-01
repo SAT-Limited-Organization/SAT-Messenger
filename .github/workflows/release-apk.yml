@@ -77,7 +77,7 @@ jobs:
           DEBUG_SHA1=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | sed -n 's/.*SHA1:[[:space:]]*//p' | head -n1 | tr -d ':' | tr '[:upper:]' '[:lower:]')
           echo "Debug keystore SHA-1 (normalized): ${DEBUG_SHA1}"
           if ! grep -qi "$DEBUG_SHA1" app/google-services.json; then
-            echo "::warning::Debug keystore SHA-1 (${DEBUG_SHA1}) is NOT listed in app/google-services.json! Google Sign-In will fail on this APK until you add this SHA-1 in Firebase Console -> Project settings -> Your apps (com.aistudio.satmessenger.satlim) and update your GOOGLE_SERVICES_JSON GitHub secret (or set DEBUG_KEYSTORE_BASE64 to match your registered debug keystore)."
+            echo "::warning::Debug keystore SHA-1 (${DEBUG_SHA1}) is NOT listed in app/google-services.json! Google Sign-In will fail on this APK until you add this SHA-1 in Firebase Console -> Project settings -> Your apps (com.satmessenger.satlimited) and update your GOOGLE_SERVICES_JSON GitHub secret (or set DEBUG_KEYSTORE_BASE64 to match your registered debug keystore)."
           else
             echo "Verified: debug keystore SHA-1 matches app/google-services.json."
           fi

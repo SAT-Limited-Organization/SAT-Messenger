@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Message
 import androidx.compose.material.icons.filled.AlternateEmail
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Contacts
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -128,12 +130,60 @@ fun ContactsScreen(
     onSendFriendRequest: (UserProfile) -> Unit = onToggleFriend,
     onRespondToFriendRequest: (FriendRequest, Boolean) -> Unit = { _, _ -> },
     onCancelOrRemoveFriend: (UserProfile) -> Unit = onToggleFriend,
+    isSyncingDirectory: Boolean = false,
+    isDirectoryFromCache: Boolean = false,
+    directorySyncError: String? = null,
+    onRefreshDirectory: () -> Unit = {},
+    onStartVoiceCall: ((UserProfile) -> Unit)? = null,
+    onStartVideoCall: ((UserProfile) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(ContactFilter.ALL) }
     var inspectedContact by remember { mutableStateOf<UserProfile?>(null) }
+    var pendingCallRequest by remember { mutableStateOf<Pair<UserProfile, Boolean>?>(null) }
+
+    val callPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val pending = pendingCallRequest
+        pendingCallRequest = null
+        if (pending != null) {
+            val (user, isVideo) = pending
+            val micOk = results[Manifest.permission.RECORD_AUDIO]
+                ?: (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+            val camOk = !isVideo || (results[Manifest.permission.CAMERA]
+                ?: (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED))
+            if (micOk && camOk) {
+                if (isVideo) onStartVideoCall?.invoke(user) else onStartVoiceCall?.invoke(user)
+            } else {
+                Toast.makeText(
+                    context,
+                    if (isVideo) "Microphone and camera permissions are required for video calls."
+                    else "Microphone permission is required for voice calls.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    val launchContactCall: (UserProfile, Boolean) -> Unit = { target, isVideo ->
+        val missing = buildList {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                add(Manifest.permission.RECORD_AUDIO)
+            }
+            if (isVideo && ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                add(Manifest.permission.CAMERA)
+            }
+        }
+        if (missing.isEmpty()) {
+            if (isVideo) onStartVideoCall?.invoke(target) else onStartVoiceCall?.invoke(target)
+        } else {
+            pendingCallRequest = target to isVideo
+            callPermissionLauncher.launch(missing.toTypedArray())
+        }
+    }
 
     val contactsPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -278,19 +328,51 @@ fun ContactsScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.Sync,
-                                contentDescription = null,
-                                tint = SatTeal,
-                                modifier = Modifier.size(13.dp)
-                            )
+                            if (isSyncingDirectory) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(12.dp),
+                                    strokeWidth = 2.dp,
+                                    color = SatTeal
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Sync,
+                                    contentDescription = null,
+                                    tint = if (isDirectoryFromCache) SatWarningAmber else SatTeal,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
                             Spacer(modifier = Modifier.width(4.dp))
+                            val syncSummary = when {
+                                isSyncingDirectory -> "Syncing registered users..."
+                                !directorySyncError.isNullOrBlank() && otherUsers.isNotEmpty() ->
+                                    "Offline cache • ${otherUsers.size} registered ($onlineCount online)"
+                                isDirectoryFromCache && otherUsers.isNotEmpty() ->
+                                    "Cached offline • ${otherUsers.size} registered ($onlineCount online)"
+                                else ->
+                                    "Online synced • ${otherUsers.size} registered ($onlineCount online)"
+                            }
                             Text(
-                                text = "Synced via Firestore • $onlineCount online now",
+                                text = syncSummary,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (isDirectoryFromCache) SatWarningAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("directory_sync_status_text")
                             )
                         }
+                    }
+                    IconButton(
+                        onClick = onRefreshDirectory,
+                        enabled = !isSyncingDirectory,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("sync_directory_users_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Sync,
+                            contentDescription = "Sync registered users",
+                            tint = SatTeal,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                     AvailabilityStatusPill(
                         status = myStatus,
@@ -835,6 +917,56 @@ fun ContactsScreen(
                                     else -> "Send Friend Request"
                                 }
                             )
+                        }
+                    }
+
+                    if (onStartVoiceCall != null || onStartVideoCall != null) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (onStartVoiceCall != null) {
+                                OutlinedButton(
+                                    onClick = {
+                                        inspectedContact = null
+                                        launchContactCall(liveUser, false)
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("contact_voice_call_${liveUser.userId}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Call,
+                                        contentDescription = "Voice Call",
+                                        tint = SatOnlineGreen,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Voice Call", fontSize = 12.sp)
+                                }
+                            }
+                            if (onStartVideoCall != null) {
+                                OutlinedButton(
+                                    onClick = {
+                                        inspectedContact = null
+                                        launchContactCall(liveUser, true)
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("contact_video_call_${liveUser.userId}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Videocam,
+                                        contentDescription = "Video Call",
+                                        tint = SatElectricBlue,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Video Call", fontSize = 12.sp)
+                                }
+                            }
                         }
                     }
                 }

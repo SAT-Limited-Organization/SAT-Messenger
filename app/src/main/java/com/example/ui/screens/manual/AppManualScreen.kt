@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteSweep
@@ -150,6 +151,40 @@ private val MANUAL_SECTIONS = listOf(
         tips = listOf(
             "Tap any reaction pill under a message to toggle your own reaction or view everyone who reacted.",
             "Use the top carousel inside a conversation to switch quickly between contacts."
+        )
+    ),
+    ManualSection(
+        id = "in_chat_message_search",
+        category = "Search & Details",
+        title = "In-Chat Message Keyword Search",
+        icon = Icons.Default.Search,
+        badge = "Filter",
+        summary = "Filter and jump directly to matching messages inside any conversation by keyword.",
+        steps = listOf(
+            "Open any direct or group conversation and tap the Search icon in the top bar (or open ⋮ > Search Messages).",
+            "Type any keyword to filter messages by text, sender name, file name, or quoted reply text.",
+            "Use the Previous / Next arrows beside the match counter (e.g. 1/4) to jump between highlighted matches.",
+            "Tap Clear (✕) to reset the keyword or Close to exit search mode."
+        ),
+        tips = listOf(
+            "Deleted placeholder messages are automatically excluded from search matches."
+        )
+    ),
+    ManualSection(
+        id = "voice_video_calling",
+        category = "Calling",
+        title = "Voice & Video Calling & Call History",
+        icon = Icons.Default.Call,
+        badge = "WebRTC",
+        summary = "Place real-time 1-on-1 voice and video calls with live audio controls, camera switching, and call logs.",
+        steps = listOf(
+            "Start a call from any 1-on-1 chat's top bar (Phone / Video icons), Contact Info, the Contacts tab, or tap the Calls tab to redial.",
+            "When an incoming call arrives, tap Accept to connect or Decline directly from the overlay or CallStyle notification.",
+            "During a call, toggle Mute, Speakerphone, Camera on/off, or Flip Front/Back camera from the bottom control dock.",
+            "Browse all outgoing, incoming, and missed calls inside the Calls tab with All, Missed, and Video filters."
+        ),
+        tips = listOf(
+            "Audio routes automatically for communication mode (earpiece for voice calls, speakerphone for video calls)."
         )
     ),
     ManualSection(
@@ -425,12 +460,13 @@ private val MANUAL_SECTIONS = listOf(
         steps = listOf(
             "Storage & Media (Zero-Permission): Photo, video, icon, and document picking use Android's official Photo Picker and Storage Access Framework (OpenDocument) without requiring broad storage permissions.",
             "Contacts (READ_CONTACTS): Requested only when scanning phone contacts in Contacts or Find Friends to highlight registered colleagues.",
-            "Microphone (RECORD_AUDIO): Requested only when tapping the Microphone button to record an in-chat voice note.",
-            "Notifications (POST_NOTIFICATIONS): Requested on Android 13+ so incoming messages appear in your Notification Center.",
+            "Microphone (RECORD_AUDIO): Requested when recording voice notes or starting voice/video calls.",
+            "Camera (CAMERA): Requested only when initiating or accepting a peer-to-peer video call.",
+            "Notifications (POST_NOTIFICATIONS): Requested on Android 13+ so incoming messages and incoming calls appear in your Notification Center.",
             "Open Profile & Settings > App Permissions & Media Access anytime to check status badges, grant missing permissions together, or open Android App Settings."
         ),
         tips = listOf(
-            "INTERNET and ACCESS_NETWORK_STATE operate automatically at install time for real-time Firestore sync, SAT Limited AI, and GitHub update checks."
+            "INTERNET, MODIFY_AUDIO_SETTINGS, and ACCESS_NETWORK_STATE operate automatically at install time for real-time sync and call audio routing."
         )
     ),
     ManualSection(
@@ -468,6 +504,7 @@ fun AppManualScreen(
         "SAT Limited AI",
         "Contacts & Availability",
         "Direct Chats",
+        "Calling",
         "Voice Clips",
         "Group Rooms",
         "Admin Controls",
@@ -598,7 +635,7 @@ fun AppManualScreen(
                         }
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Everything you need to know about Google sign-in, SAT Limited AI, live contact availability, Find Friends, direct & group chats, profile/group/channel/community icons, admin promotion, voice clips, media sharing, invite links, flexible channels, notifications, and in-app updates.",
+                            text = "Everything you need to know about Google sign-in, SAT Limited AI, voice & video calling, in-chat message search, live contact availability, Find Friends, direct & group chats, icons, admin promotion, voice clips, media sharing, invite links, flexible channels, notifications, and in-app updates.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = Color.White.copy(alpha = 0.8f)
                         )

@@ -31,7 +31,7 @@
 | **SHA-256 Checksums** | Integrity verification across download mirrors | [`SHA256SUMS.txt`](https://github.com/SAT-Limited-Organization/SAT-Messenger/releases/latest/download/SHA256SUMS.txt) |
 
 - **All Versioned GitHub Releases:** `https://github.com/SAT-Limited-Organization/SAT-Messenger/releases`
-- **Application ID:** `com.aistudio.satmessenger.satlim`
+- **Application ID:** `com.satmessenger.satlimited`
 - **Version:** `4.2.07.11.2026.14.5.1` (`versionCode: 5`)
 - **Minimum Android Version:** Android 7.0 (`minSdk 24`, `targetSdk 36`)
 - **Third-Party Store Compatibility:**

@@ -1,6 +1,11 @@
 package com.example.ui.components
 
 import android.widget.Toast
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -71,9 +76,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -121,6 +130,8 @@ fun MessageBubble(
     audioPlaybackState: VoicePlaybackState = VoicePlaybackState(),
     onToggleAudioPlay: ((Message) -> Unit)? = null,
     onSeekAudio: ((Message, Int) -> Unit)? = null,
+    highlightQuery: String = "",
+    isSearchHighlighted: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -165,10 +176,12 @@ fun MessageBubble(
         RoundedCornerShape(topStart = 4.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 16.dp)
     }
 
-    // Border: Subtle delineation for incoming bubbles in dark theme
-    val bubbleBorder = if (!isOutgoing && isDark) {
-        BorderStroke(0.5.dp, SatNavyBorder.copy(alpha = 0.6f))
-    } else null
+    // Border: Highlighted search match or subtle delineation for incoming bubbles in dark theme
+    val bubbleBorder = when {
+        isSearchHighlighted -> BorderStroke(2.dp, SatTeal)
+        !isOutgoing && isDark -> BorderStroke(0.5.dp, SatNavyBorder.copy(alpha = 0.6f))
+        else -> null
+    }
 
     val alignment = if (isOutgoing) Alignment.CenterEnd else Alignment.CenterStart
 
@@ -193,12 +206,19 @@ fun MessageBubble(
                     .testTag("chat_bubble_${message.id}")
             ) {
                 Column(
-                    modifier = Modifier.padding(
-                        start = 12.dp,
-                        end = 12.dp,
-                        top = 8.dp,
-                        bottom = 6.dp
-                    )
+                    modifier = Modifier
+                        .animateContentSize(
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                stiffness = Spring.StiffnessMediumLow
+                            )
+                        )
+                        .padding(
+                            start = 12.dp,
+                            end = 12.dp,
+                            top = 8.dp,
+                            bottom = 6.dp
+                        )
                 ) {
                     // Group Chat Sender Attribution for Incoming Messages
                     if (isGroup && !isOutgoing) {
@@ -263,7 +283,12 @@ fun MessageBubble(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = message.replyToText,
+                                        text = buildSearchHighlightedText(
+                                            source = message.replyToText,
+                                            query = highlightQuery,
+                                            highlightBackground = Color(0xFFFFD54F).copy(alpha = 0.85f),
+                                            highlightTextColor = Color.Black
+                                        ),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = if (isOutgoing) Color.White.copy(alpha = 0.85f) else textColor.copy(alpha = 0.8f),
                                         maxLines = 2,
@@ -408,8 +433,14 @@ fun MessageBubble(
                                 }
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
+                                    val resolvedDocTitle = message.fileName ?: if (message.text.isNotBlank()) message.text else "Document"
                                     Text(
-                                        text = message.fileName ?: if (message.text.isNotBlank()) message.text else "Document",
+                                        text = buildSearchHighlightedText(
+                                            source = resolvedDocTitle,
+                                            query = highlightQuery,
+                                            highlightBackground = Color(0xFFFFD54F).copy(alpha = 0.85f),
+                                            highlightTextColor = Color.Black
+                                        ),
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.SemiBold,
                                         color = textColor,
@@ -583,7 +614,12 @@ fun MessageBubble(
                         (message.type != "audio" || message.text != "Voice message")
                     ) {
                         Text(
-                            text = message.text,
+                            text = buildSearchHighlightedText(
+                                source = message.text,
+                                query = highlightQuery,
+                                highlightBackground = Color(0xFFFFD54F).copy(alpha = 0.9f),
+                                highlightTextColor = Color.Black
+                            ),
                             style = MaterialTheme.typography.bodyMedium,
                             color = textColor
                         )
@@ -620,19 +656,34 @@ fun MessageBubble(
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateContentSize(
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
+                                )
                         ) {
                             groupedReactions.forEach { (emoji, uids) ->
                                 val hasReacted = uids.contains(currentUserId)
-                                val chipBg = if (hasReacted) {
+                                val targetChipBg = if (hasReacted) {
                                     SatElectricBlue.copy(alpha = 0.35f)
                                 } else if (isOutgoing) {
                                     Color.White.copy(alpha = 0.20f)
                                 } else {
                                     MaterialTheme.colorScheme.surfaceVariant
                                 }
-
-                                val chipBorder = if (hasReacted) SatElectricBlue else Color.Transparent
+                                val chipBg by animateColorAsState(
+                                    targetValue = targetChipBg,
+                                    animationSpec = tween(durationMillis = 200),
+                                    label = "reaction_chip_bg_${message.id}_$emoji"
+                                )
+                                val chipBorder by animateColorAsState(
+                                    targetValue = if (hasReacted) SatElectricBlue else Color.Transparent,
+                                    animationSpec = tween(durationMillis = 200),
+                                    label = "reaction_chip_border_${message.id}_$emoji"
+                                )
 
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
@@ -994,4 +1045,41 @@ fun formatBubbleFileSize(bytes: Long): String {
     val group = digitGroups.coerceIn(0, units.size - 1)
     val value = bytes / Math.pow(1024.0, group.toDouble())
     return String.format(Locale.US, "%.1f %s", value, units[group])
+}
+
+fun buildSearchHighlightedText(
+    source: String,
+    query: String,
+    highlightBackground: Color,
+    highlightTextColor: Color
+): AnnotatedString {
+    val trimmedQuery = query.trim()
+    if (trimmedQuery.isBlank() || source.isBlank()) {
+        return AnnotatedString(source)
+    }
+    val lowerSource = source.lowercase(Locale.getDefault())
+    val lowerQuery = trimmedQuery.lowercase(Locale.getDefault())
+    return buildAnnotatedString {
+        var cursor = 0
+        while (cursor < source.length) {
+            val matchIndex = lowerSource.indexOf(lowerQuery, startIndex = cursor)
+            if (matchIndex < 0) {
+                append(source.substring(cursor))
+                break
+            }
+            if (matchIndex > cursor) {
+                append(source.substring(cursor, matchIndex))
+            }
+            withStyle(
+                SpanStyle(
+                    background = highlightBackground,
+                    color = highlightTextColor,
+                    fontWeight = FontWeight.Bold
+                )
+            ) {
+                append(source.substring(matchIndex, matchIndex + lowerQuery.length))
+            }
+            cursor = matchIndex + lowerQuery.length
+        }
+    }
 }

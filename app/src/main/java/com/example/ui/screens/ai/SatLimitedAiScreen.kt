@@ -8,6 +8,19 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -58,6 +71,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -71,6 +85,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -109,6 +124,7 @@ fun SatLimitedAiScreen(
     onToggleWebGrounding: (Boolean) -> Unit,
     onClearConversation: () -> Unit,
     onDismissError: () -> Unit,
+    onRetryLastPrompt: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
@@ -120,6 +136,17 @@ fun SatLimitedAiScreen(
     val listState = rememberLazyListState()
 
     val isBusy = uiState is SatAiUiState.Loading || uiState is SatAiUiState.Streaming
+
+    val busyTransition = rememberInfiniteTransition(label = "sat_ai_busy_pulse")
+    val busySparkleScale by busyTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.18f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 650),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "sat_ai_sparkle_scale"
+    )
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -136,8 +163,11 @@ fun SatLimitedAiScreen(
     }
 
     LaunchedEffect(messages.size, uiState) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem((messages.size - 1).coerceAtLeast(0))
+        val total = listState.layoutInfo.totalItemsCount
+        if (total > 0) {
+            listState.animateScrollToItem(total - 1)
+        } else if (messages.isNotEmpty()) {
+            listState.animateScrollToItem(messages.size - 1)
         }
     }
 
@@ -160,6 +190,11 @@ fun SatLimitedAiScreen(
                         Box(
                             modifier = Modifier
                                 .size(36.dp)
+                                .graphicsLayer {
+                                    val s = if (isBusy) busySparkleScale else 1f
+                                    scaleX = s
+                                    scaleY = s
+                                }
                                 .clip(CircleShape)
                                 .background(SatElectricBlue.copy(alpha = 0.16f)),
                             contentAlignment = Alignment.Center
@@ -215,7 +250,12 @@ fun SatLimitedAiScreen(
                     .background(MaterialTheme.colorScheme.surface)
                     .imePadding()
             ) {
-                if (uiState is SatAiUiState.Error) {
+                AnimatedVisibility(
+                    visible = uiState is SatAiUiState.Error,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    val errorMsg = (uiState as? SatAiUiState.Error)?.message.orEmpty()
                     Surface(
                         color = SatErrorRed.copy(alpha = 0.12f),
                         shape = RoundedCornerShape(12.dp),
@@ -236,11 +276,24 @@ fun SatLimitedAiScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = uiState.message,
+                                text = errorMsg,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = SatErrorRed,
                                 modifier = Modifier.weight(1f)
                             )
+                            if (messages.lastOrNull()?.role == "user") {
+                                TextButton(
+                                    onClick = onRetryLastPrompt,
+                                    modifier = Modifier.testTag("sat_ai_retry_button")
+                                ) {
+                                    Text(
+                                        text = "Retry",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = SatElectricBlue
+                                    )
+                                }
+                            }
                             IconButton(onClick = onDismissError) {
                                 Icon(
                                     imageVector = Icons.Default.Close,
@@ -253,36 +306,42 @@ fun SatLimitedAiScreen(
                     }
                 }
 
-                if (attachedPreviewUri != null) {
-                    Box(
-                        modifier = Modifier
-                            .padding(start = 16.dp, top = 6.dp, bottom = 4.dp)
-                            .size(72.dp)
-                    ) {
-                        AsyncImage(
-                            model = attachedPreviewUri,
-                            contentDescription = "Attached image preview",
-                            contentScale = ContentScale.Crop,
+                AnimatedVisibility(
+                    visible = attachedPreviewUri != null,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    if (attachedPreviewUri != null) {
+                        Box(
                             modifier = Modifier
-                                .fillMaxSize()
-                                .clip(RoundedCornerShape(10.dp))
-                        )
-                        IconButton(
-                            onClick = {
-                                attachedBitmap = null
-                                attachedPreviewUri = null
-                            },
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .size(24.dp)
-                                .background(Color.Black.copy(alpha = 0.65f), CircleShape)
+                                .padding(start = 16.dp, top = 6.dp, bottom = 4.dp)
+                                .size(72.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Remove image",
-                                tint = Color.White,
-                                modifier = Modifier.size(14.dp)
+                            AsyncImage(
+                                model = attachedPreviewUri,
+                                contentDescription = "Attached image preview",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(10.dp))
                             )
+                            IconButton(
+                                onClick = {
+                                    attachedBitmap = null
+                                    attachedPreviewUri = null
+                                },
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(24.dp)
+                                    .background(Color.Black.copy(alpha = 0.65f), CircleShape)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Remove image",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -525,6 +584,7 @@ fun SatLimitedAiScreen(
                     items(messages, key = { it.id }) { msg ->
                         SatAiChatBubble(
                             message = msg,
+                            modifier = Modifier.animateItem(),
                             onOpenSource = { uri ->
                                 try {
                                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)))
@@ -542,6 +602,7 @@ fun SatLimitedAiScreen(
                                     shape = RoundedCornerShape(16.dp),
                                     color = MaterialTheme.colorScheme.surfaceVariant,
                                     modifier = Modifier
+                                        .animateItem()
                                         .widthIn(max = 260.dp)
                                         .testTag("sat_ai_loading_indicator")
                                 ) {
@@ -573,6 +634,7 @@ fun SatLimitedAiScreen(
                                         text = uiState.partialText.ifBlank { "..." },
                                         modelLabel = selectedMode.label
                                     ),
+                                    modifier = Modifier.animateItem(),
                                     onOpenSource = {}
                                 )
                             }
@@ -590,11 +652,12 @@ fun SatLimitedAiScreen(
 @Composable
 private fun SatAiChatBubble(
     message: SatAiMessage,
+    modifier: Modifier = Modifier,
     onOpenSource: (String) -> Unit
 ) {
     val isUser = message.role == "user"
     Box(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         contentAlignment = if (isUser) Alignment.CenterEnd else Alignment.CenterStart
     ) {
         Card(
@@ -609,6 +672,12 @@ private fun SatAiChatBubble(
             ),
             modifier = Modifier
                 .widthIn(max = 320.dp)
+                .animateContentSize(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                )
                 .testTag("sat_ai_message_${message.id}")
         ) {
             Column(modifier = Modifier.padding(12.dp)) {

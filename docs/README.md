@@ -1,6 +1,6 @@
 # SAT Messenger Documentation (GitHub Pages)
 
-Welcome to the `/docs` portal for **SAT Messenger** (`com.aistudio.satmessenger.satlim`, version `4.2.07.11.2026.14.5.1`, `versionCode: 5`).
+Welcome to the `/docs` portal for **SAT Messenger** (`com.satmessenger.satlimited`, version `4.2.07.11.2026.14.5.1`, `versionCode: 5`).
 
 - **Live Documentation Website:** [`docs/index.html`](index.html) *(enable GitHub Pages from branch `main` → folder `/docs`)*
 - **Interactive Web User Manual:** [`docs/manual.html`](manual.html)
@@ -22,7 +22,7 @@ Welcome to the `/docs` portal for **SAT Messenger** (`com.aistudio.satmessenger.
 | **Android App Bundle** | Google Play Console submission | [`sat-messenger-release.aab`](https://github.com/SAT-Limited-Organization/SAT-Messenger/releases/latest/download/sat-messenger-release.aab) |
 | **SHA-256 Checksums** | Integrity verification across download mirrors | [`SHA256SUMS.txt`](https://github.com/SAT-Limited-Organization/SAT-Messenger/releases/latest/download/SHA256SUMS.txt) |
 
-- **Application ID:** `com.aistudio.satmessenger.satlim`
+- **Application ID:** `com.satmessenger.satlimited`
 - **Version:** `4.2.07.11.2026.14.5.1` (`versionCode: 5`)
 - **Minimum Android Version:** Android 7.0 (`minSdk 24`, `targetSdk 36`)
 - **Repository Releases:** `https://github.com/SAT-Limited-Organization/SAT-Messenger/releases`

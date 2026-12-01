@@ -134,6 +134,46 @@ class FeaturesUiAndAiTest {
     }
 
     @Test
+    fun satAiRepository_sanitizeHistoryEnforcesAlternatingRolesAndRetryButtonWorks() {
+        val repo = com.example.data.repository.SatAiRepository()
+        val rawHistory = listOf(
+            SatAiMessage(id = "u1", role = "user", text = "First prompt"),
+            SatAiMessage(id = "m1", role = "model", text = "First reply"),
+            SatAiMessage(id = "u2", role = "user", text = "Failed prompt"),
+            SatAiMessage(id = "u3", role = "user", text = "Trailing unpaired prompt")
+        )
+
+        val sanitized = repo.sanitizeHistoryForChat(rawHistory)
+        assertEquals(2, sanitized.size)
+        assertEquals("user", sanitized[0].role)
+        assertEquals("model", sanitized[1].role)
+
+        var retried = false
+        composeRule.setContent {
+            SATMessengerTheme {
+                SatLimitedAiScreen(
+                    messages = listOf(SatAiMessage(id = "u_err", role = "user", text = "Check status")),
+                    uiState = SatAiUiState.Error("Temporary issue"),
+                    selectedMode = SatAiMode.SMART,
+                    webGroundingEnabled = true,
+                    onBack = {},
+                    onSendPrompt = { _, _, _ -> },
+                    onSelectMode = {},
+                    onToggleWebGrounding = {},
+                    onClearConversation = {},
+                    onDismissError = {},
+                    onRetryLastPrompt = { retried = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("sat_ai_retry_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertTrue(retried)
+    }
+
+    @Test
     fun chatDetailsScreen_creatorSeesPromoteAndDismissControls_nonAdminDoesNot() {
         val alice = UserProfile(userId = "alice", displayName = "Alice Creator", email = "alice@satlimited.com")
         val bob = UserProfile(userId = "bob", displayName = "Bob Member", email = "bob@satlimited.com")

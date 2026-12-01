@@ -134,6 +134,143 @@ open class SatAiRepository {
         }
     }
 
+    internal fun sanitizeHistoryForChat(historyMessages: List<SatAiMessage>): List<Content> {
+        // Gemini startChat requires strictly alternating user -> model pairs ending with model.
+        val cleaned = mutableListOf<SatAiMessage>()
+        for (msg in historyMessages) {
+            val trimmedText = msg.text.trim()
+            if (trimmedText.isBlank()) continue
+            val normalizedRole = if (msg.role == "user") "user" else "model"
+            if (cleaned.isEmpty()) {
+                if (normalizedRole == "user") {
+                    cleaned.add(msg.copy(role = "user", text = trimmedText))
+                }
+            } else {
+                val prevRole = cleaned.last().role
+                if (prevRole == normalizedRole) {
+                    // Replace consecutive same-role entries (e.g. failed unpaired user message)
+                    cleaned[cleaned.lastIndex] = msg.copy(role = normalizedRole, text = trimmedText)
+                } else {
+                    cleaned.add(msg.copy(role = normalizedRole, text = trimmedText))
+                }
+            }
+        }
+        // History before a new user turn must end with a "model" turn.
+        if (cleaned.lastOrNull()?.role == "user") {
+            cleaned.removeAt(cleaned.lastIndex)
+        }
+        return cleaned.map { msg ->
+            content(role = msg.role) {
+                text(msg.text)
+            }
+        }
+    }
+
+    private suspend fun executeInference(
+        model: GenerativeModel,
+        sdkHistory: List<Content>,
+        promptContent: Content,
+        onPartialText: (String) -> Unit
+    ): SatAiStreamResult {
+        val accumulated = StringBuilder()
+        val collectedQueries = linkedSetOf<String>()
+        val collectedSources = linkedMapOf<String, GroundingSource>()
+
+        val stream = if (sdkHistory.isEmpty()) {
+            model.generateContentStream(promptContent)
+        } else {
+            model.startChat(history = sdkHistory).sendMessageStream(promptContent)
+        }
+
+        withTimeout(AI_TIMEOUT_MS) {
+            stream.collect { chunk ->
+                val piece = chunk.text.orEmpty()
+                if (piece.isNotEmpty()) {
+                    accumulated.append(piece)
+                    onPartialText(accumulated.toString())
+                }
+
+                val grounding = chunk.candidates.firstOrNull()?.groundingMetadata
+                if (grounding != null) {
+                    grounding.webSearchQueries.forEach { query ->
+                        if (query.isNotBlank()) collectedQueries.add(query)
+                    }
+                    grounding.groundingChunks.forEach { gChunk ->
+                        val web = gChunk.web
+                        val uri = web?.uri.orEmpty()
+                        if (uri.isNotBlank()) {
+                            val title = web?.title?.takeIf { it.isNotBlank() }
+                                ?: web?.domain?.takeIf { it.isNotBlank() }
+                                ?: uri
+                            collectedSources[uri] = GroundingSource(
+                                title = title,
+                                uri = uri,
+                                domain = web?.domain
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (accumulated.isBlank()) {
+            // Fallback to unary call in case the stream completed without emitting text deltas
+            val unaryResponse = withTimeout(AI_TIMEOUT_MS) {
+                if (sdkHistory.isEmpty()) {
+                    model.generateContent(promptContent)
+                } else {
+                    model.startChat(history = sdkHistory).sendMessage(promptContent)
+                }
+            }
+            val unaryText = unaryResponse.text.orEmpty()
+            if (unaryText.isNotBlank()) {
+                accumulated.append(unaryText)
+                onPartialText(unaryText)
+            }
+            val grounding = unaryResponse.candidates.firstOrNull()?.groundingMetadata
+            if (grounding != null) {
+                grounding.webSearchQueries.forEach { query ->
+                    if (query.isNotBlank()) collectedQueries.add(query)
+                }
+                grounding.groundingChunks.forEach { gChunk ->
+                    val web = gChunk.web
+                    val uri = web?.uri.orEmpty()
+                    if (uri.isNotBlank()) {
+                        val title = web?.title?.takeIf { it.isNotBlank() }
+                            ?: web?.domain?.takeIf { it.isNotBlank() }
+                            ?: uri
+                        collectedSources[uri] = GroundingSource(
+                            title = title,
+                            uri = uri,
+                            domain = web?.domain
+                        )
+                    }
+                }
+            }
+        }
+
+        val finalText = accumulated.toString().trim()
+        if (finalText.isBlank()) {
+            throw IllegalStateException("SAT Limited AI returned an empty response.")
+        }
+
+        return SatAiStreamResult(
+            fullText = finalText,
+            webSearchQueries = collectedQueries.toList(),
+            groundingSources = collectedSources.values.toList()
+        )
+    }
+
+    private fun isAppCheckOrNetworkFailure(error: Throwable): Boolean {
+        val msg = error.localizedMessage.orEmpty()
+        return msg.contains("App Check", ignoreCase = true) ||
+            msg.contains("attestation", ignoreCase = true) ||
+            msg.contains("403") ||
+            msg.contains("Unable to resolve host", ignoreCase = true) ||
+            msg.contains("Failed to connect", ignoreCase = true) ||
+            msg.contains("network", ignoreCase = true)
+    }
+
     open suspend fun sendMessageStreaming(
         historyMessages: List<SatAiMessage>,
         userPrompt: String,
@@ -143,67 +280,60 @@ open class SatAiRepository {
         onPartialText: (String) -> Unit
     ): Result<SatAiStreamResult> {
         return try {
-            val model = resolveModel(mode, webGroundingEnabled)
-            val sdkHistory = historyMessages
-                .filter { it.text.isNotBlank() }
-                .map { msg ->
-                    content(role = if (msg.role == "user") "user" else "model") {
-                        text(msg.text)
-                    }
-                }
-
-            val chat = model.startChat(history = sdkHistory)
+            val sdkHistory = sanitizeHistoryForChat(historyMessages)
             val promptContent = content("user") {
                 attachedImage?.let { image(it) }
                 text(userPrompt.ifBlank { "Please analyze the attached image." })
             }
 
-            val accumulated = StringBuilder()
-            val collectedQueries = linkedSetOf<String>()
-            val collectedSources = linkedMapOf<String, GroundingSource>()
-
-            withTimeout(AI_TIMEOUT_MS) {
-                chat.sendMessageStream(promptContent).collect { chunk ->
-                    val piece = chunk.text.orEmpty()
-                    if (piece.isNotEmpty()) {
-                        accumulated.append(piece)
-                        onPartialText(accumulated.toString())
+            // Build an ordered list of model candidates so grounding tool or Blaze-only model
+            // incompatibilities recover automatically to the standard non-billed model.
+            val attempts = buildList {
+                add(mode to webGroundingEnabled)
+                if (webGroundingEnabled) {
+                    add(mode to false)
+                }
+                if (mode == SatAiMode.REASONING) {
+                    add(SatAiMode.SMART to webGroundingEnabled)
+                    if (webGroundingEnabled) {
+                        add(SatAiMode.SMART to false)
                     }
+                }
+            }.distinct()
 
-                    val grounding = chunk.candidates.firstOrNull()?.groundingMetadata
-                    if (grounding != null) {
-                        grounding.webSearchQueries.forEach { query ->
-                            if (query.isNotBlank()) collectedQueries.add(query)
-                        }
-                        grounding.groundingChunks.forEach { gChunk ->
-                            val web = gChunk.web
-                            val uri = web?.uri.orEmpty()
-                            if (uri.isNotBlank()) {
-                                val title = web?.title?.takeIf { it.isNotBlank() }
-                                    ?: web?.domain?.takeIf { it.isNotBlank() }
-                                    ?: uri
-                                collectedSources[uri] = GroundingSource(
-                                    title = title,
-                                    uri = uri,
-                                    domain = web?.domain
-                                )
-                            }
-                        }
+            var lastError: Exception? = null
+            var succeededResult: SatAiStreamResult? = null
+
+            for ((attemptMode, attemptGrounding) in attempts) {
+                try {
+                    val model = resolveModel(attemptMode, attemptGrounding)
+                    succeededResult = executeInference(
+                        model = model,
+                        sdkHistory = sdkHistory,
+                        promptContent = promptContent,
+                        onPartialText = onPartialText
+                    )
+                    break
+                } catch (e: TimeoutCancellationException) {
+                    throw e
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    lastError = e
+                    Log.w(
+                        TAG,
+                        "AI attempt failed (mode=${attemptMode.modelName}, grounding=$attemptGrounding): ${e.localizedMessage}"
+                    )
+                    if (isAppCheckOrNetworkFailure(e)) {
+                        throw e
                     }
                 }
             }
 
-            val finalText = accumulated.toString().trim()
-            if (finalText.isBlank()) {
-                Result.failure(IllegalStateException("SAT Limited AI returned an empty response."))
+            if (succeededResult != null) {
+                Result.success(succeededResult)
             } else {
-                Result.success(
-                    SatAiStreamResult(
-                        fullText = finalText,
-                        webSearchQueries = collectedQueries.toList(),
-                        groundingSources = collectedSources.values.toList()
-                    )
-                )
+                throw (lastError ?: IllegalStateException("SAT Limited AI could not complete the request."))
             }
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "SAT Limited AI request timed out after ${AI_TIMEOUT_MS}ms", e)
@@ -223,6 +353,7 @@ open class SatAiRepository {
                     )
                 }
                 rawMessage.contains("Unable to resolve host", ignoreCase = true) ||
+                    rawMessage.contains("Failed to connect", ignoreCase = true) ||
                     rawMessage.contains("network", ignoreCase = true) -> {
                     IllegalStateException(
                         "Network unavailable. Check your internet connection and try again."

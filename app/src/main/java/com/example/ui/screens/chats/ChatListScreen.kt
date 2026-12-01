@@ -1,5 +1,19 @@
 package com.example.ui.screens.chats
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.ChatBubbleOutline
@@ -88,6 +103,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.model.AvailabilityStatus
+import com.example.data.model.CallSession
+import com.example.data.model.CallStatus
 import com.example.data.model.Channel
 import com.example.data.model.Chat
 import com.example.data.model.Community
@@ -98,6 +115,7 @@ import com.example.data.model.UserProfile
 import com.example.data.repository.DeviceContactMatch
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.UserAvatar
+import com.example.ui.screens.calls.CallsHistoryScreen
 import com.example.ui.screens.channels.ChannelsScreen
 import com.example.ui.screens.communities.CommunitiesScreen
 import com.example.ui.screens.contacts.ContactsScreen
@@ -113,6 +131,7 @@ import java.util.Locale
 
 enum class MainNavTab {
     CHATS,
+    CALLS,
     UPDATES,
     COMMUNITIES,
     CONTACTS
@@ -168,9 +187,17 @@ fun ChatListScreen(
     onSendFriendRequest: (UserProfile) -> Unit = onToggleFriendContact,
     onRespondToFriendRequest: (FriendRequest, Boolean) -> Unit = { _, _ -> },
     onCancelOrRemoveFriend: (UserProfile) -> Unit = onToggleFriendContact,
+    isSyncingDirectory: Boolean = false,
+    isDirectoryFromCache: Boolean = false,
+    directorySyncError: String? = null,
+    onRefreshDirectory: () -> Unit = {},
     showNotificationPermissionBanner: Boolean = false,
     onEnableNotificationsClick: () -> Unit = {},
     onDismissNotificationBanner: () -> Unit = {},
+    calls: List<CallSession> = emptyList(),
+    onStartVoiceCallWithUser: ((UserProfile) -> Unit)? = null,
+    onStartVideoCallWithUser: ((UserProfile) -> Unit)? = null,
+    onDeleteCallLog: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var selectedNavTab by remember { mutableStateOf(MainNavTab.CHATS) }
@@ -237,6 +264,7 @@ fun ChatListScreen(
                             Text(
                                 text = when (selectedNavTab) {
                                     MainNavTab.CHATS -> stringResource(R.string.app_name)
+                                    MainNavTab.CALLS -> stringResource(R.string.calls_history_title)
                                     MainNavTab.UPDATES -> "Updates"
                                     MainNavTab.COMMUNITIES -> "Communities"
                                     MainNavTab.CONTACTS -> stringResource(R.string.contacts_title)
@@ -368,11 +396,62 @@ fun ChatListScreen(
                     modifier = Modifier.testTag("tab_chats")
                 )
 
+                val missedCallsCount = remember(calls, currentUserId) {
+                    calls.count { session ->
+                        session.calleeId == currentUserId &&
+                            (session.resolvedStatus() == CallStatus.MISSED || session.resolvedStatus() == CallStatus.DECLINED)
+                    }
+                }
+
+                NavigationBarItem(
+                    selected = selectedNavTab == MainNavTab.CALLS,
+                    onClick = { selectedNavTab = MainNavTab.CALLS },
+                    icon = {
+                        BadgedBox(
+                            badge = {
+                                if (missedCallsCount > 0) {
+                                    Badge(
+                                        containerColor = SatErrorRed,
+                                        contentColor = Color.White
+                                    ) {
+                                        Text(if (missedCallsCount > 99) "99+" else missedCallsCount.toString())
+                                    }
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Call,
+                                contentDescription = stringResource(R.string.calls_tab_label)
+                            )
+                        }
+                    },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.calls_tab_label),
+                            fontWeight = if (selectedNavTab == MainNavTab.CALLS) FontWeight.Bold else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = SatTeal,
+                        indicatorColor = SatTeal.copy(alpha = 0.15f)
+                    ),
+                    modifier = Modifier.testTag("tab_calls")
+                )
+
                 NavigationBarItem(
                     selected = selectedNavTab == MainNavTab.UPDATES,
                     onClick = { selectedNavTab = MainNavTab.UPDATES },
                     icon = { Icon(imageVector = Icons.Default.DonutLarge, contentDescription = "Updates") },
-                    label = { Text("Updates", fontWeight = if (selectedNavTab == MainNavTab.UPDATES) FontWeight.Bold else FontWeight.Normal) },
+                    label = {
+                        Text(
+                            text = "Updates",
+                            fontWeight = if (selectedNavTab == MainNavTab.UPDATES) FontWeight.Bold else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     colors = NavigationBarItemDefaults.colors(
                         selectedIconColor = SatTeal,
                         indicatorColor = SatTeal.copy(alpha = 0.15f)
@@ -411,7 +490,11 @@ fun ChatListScreen(
             }
         },
         floatingActionButton = {
-            if (selectedNavTab == MainNavTab.CHATS) {
+            AnimatedVisibility(
+                visible = selectedNavTab == MainNavTab.CHATS,
+                enter = scaleIn(animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy)) + fadeIn(),
+                exit = scaleOut() + fadeOut()
+            ) {
                 FloatingActionButton(
                     onClick = onNewChatClick,
                     containerColor = SatElectricBlue,
@@ -434,7 +517,12 @@ fun ChatListScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            when (selectedNavTab) {
+            Crossfade(
+                targetState = selectedNavTab,
+                animationSpec = tween(durationMillis = 200),
+                label = "main_tab_crossfade"
+            ) { activeTab ->
+            when (activeTab) {
                 MainNavTab.CHATS -> {
                     ChatsTabContent(
                         chats = chats,
@@ -455,6 +543,18 @@ fun ChatListScreen(
                         showNotificationPermissionBanner = showNotificationPermissionBanner,
                         onEnableNotificationsClick = onEnableNotificationsClick,
                         onDismissNotificationBanner = onDismissNotificationBanner
+                    )
+                }
+
+                MainNavTab.CALLS -> {
+                    CallsHistoryScreen(
+                        currentUserId = currentUserId,
+                        calls = calls,
+                        directoryUsers = directoryUsers,
+                        onStartVoiceCall = { user -> onStartVoiceCallWithUser?.invoke(user) },
+                        onStartVideoCall = { user -> onStartVideoCallWithUser?.invoke(user) },
+                        onDeleteCallLog = onDeleteCallLog,
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
 
@@ -536,9 +636,16 @@ fun ChatListScreen(
                         onSendFriendRequest = onSendFriendRequest,
                         onRespondToFriendRequest = onRespondToFriendRequest,
                         onCancelOrRemoveFriend = onCancelOrRemoveFriend,
+                        isSyncingDirectory = isSyncingDirectory,
+                        isDirectoryFromCache = isDirectoryFromCache,
+                        directorySyncError = directorySyncError,
+                        onRefreshDirectory = onRefreshDirectory,
+                        onStartVoiceCall = onStartVoiceCallWithUser,
+                        onStartVideoCall = onStartVideoCallWithUser,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
+            }
             }
         }
     }
@@ -571,7 +678,11 @@ private fun ChatsTabContent(
     var showDeleteConfirm by remember { mutableStateOf<Chat?>(null) }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        if (showNotificationPermissionBanner) {
+        AnimatedVisibility(
+            visible = showNotificationPermissionBanner,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
             Card(
                 colors = CardDefaults.cardColors(
                     containerColor = SatElectricBlue.copy(alpha = 0.12f)
@@ -813,13 +924,17 @@ private fun ChatsTabContent(
                         val hasActiveStatus = otherMemberId != null && activeStatusUserIds.contains(otherMemberId)
 
                         val unread = unreadCounts[chat.id] ?: 0
+                        val rowBackground by animateColorAsState(
+                            targetValue = if (chat.isPinned) SatElectricBlue.copy(alpha = 0.06f) else Color.Transparent,
+                            animationSpec = tween(durationMillis = 220),
+                            label = "chat_row_bg_${chat.id}"
+                        )
 
+                        Column(modifier = Modifier.animateItem()) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(
-                                    if (chat.isPinned) SatElectricBlue.copy(alpha = 0.06f) else Color.Transparent
-                                )
+                                .background(rowBackground)
                                 .combinedClickable(
                                     onClick = { onChatClick(chat) },
                                     onLongClick = { selectedChatForActions = chat }
@@ -934,29 +1049,34 @@ private fun ChatsTabContent(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    if (isAnyoneTyping) {
-                                        Text(
-                                            text = "Typing...",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = SatTeal,
-                                            fontWeight = FontWeight.Medium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    } else {
-                                        val prefix = if (isGroup && !chat.lastSenderName.isNullOrBlank()) {
-                                            "${chat.lastSenderName}: "
-                                        } else ""
-                                        Text(
-                                            text = prefix + (chat.lastMessageText ?: "No messages yet"),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = if (unread > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            fontWeight = if (unread > 0) FontWeight.SemiBold else FontWeight.Normal,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
+                                    AnimatedContent(
+                                        targetState = isAnyoneTyping,
+                                        transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(120)) },
+                                        label = "chat_preview_or_typing_${chat.id}",
+                                        modifier = Modifier.weight(1f)
+                                    ) { typingNow ->
+                                        if (typingNow) {
+                                            Text(
+                                                text = "Typing...",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = SatTeal,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        } else {
+                                            val prefix = if (isGroup && !chat.lastSenderName.isNullOrBlank()) {
+                                                "${chat.lastSenderName}: "
+                                            } else ""
+                                            Text(
+                                                text = prefix + (chat.lastMessageText ?: "No messages yet"),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = if (unread > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                fontWeight = if (unread > 0) FontWeight.SemiBold else FontWeight.Normal,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
 
                                     if (unread > 0) {
@@ -1011,6 +1131,7 @@ private fun ChatsTabContent(
                             color = MaterialTheme.colorScheme.outline.copy(alpha = 0.15f),
                             modifier = Modifier.padding(start = 82.dp)
                         )
+                        }
                     }
                 }
             }

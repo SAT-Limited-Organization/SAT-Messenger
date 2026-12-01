@@ -127,6 +127,9 @@ fun ChatDetailsScreen(
     onShareGroupInvite: (() -> Unit)? = null,
     onToggleGroupAdmin: ((targetUserId: String, makeAdmin: Boolean) -> Unit)? = null,
     onUpdateGroupIcon: ((String?) -> Unit)? = null,
+    onStartVoiceCall: (() -> Unit)? = null,
+    onStartVideoCall: (() -> Unit)? = null,
+    onSearchMessages: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
@@ -411,7 +414,11 @@ fun ChatDetailsScreen(
                                 icon = Icons.Default.Call,
                                 label = "Audio",
                                 onClick = {
-                                    Toast.makeText(context, "SAT Voice Call connecting to $title...", Toast.LENGTH_SHORT).show()
+                                    if (onStartVoiceCall != null) {
+                                        onStartVoiceCall()
+                                    } else {
+                                        Toast.makeText(context, "Voice calls are available in 1-on-1 chats.", Toast.LENGTH_SHORT).show()
+                                    }
                                 }
                             )
                             Spacer(modifier = Modifier.width(16.dp))
@@ -419,14 +426,24 @@ fun ChatDetailsScreen(
                                 icon = Icons.Default.Videocam,
                                 label = "Video",
                                 onClick = {
-                                    Toast.makeText(context, "SAT Video Call connecting to $title...", Toast.LENGTH_SHORT).show()
+                                    if (onStartVideoCall != null) {
+                                        onStartVideoCall()
+                                    } else {
+                                        Toast.makeText(context, "Video calls are available in 1-on-1 chats.", Toast.LENGTH_SHORT).show()
+                                    }
                                 }
                             )
                             Spacer(modifier = Modifier.width(16.dp))
                             QuickActionPill(
                                 icon = Icons.Default.Search,
                                 label = "Search",
-                                onClick = onBack
+                                onClick = {
+                                    if (onSearchMessages != null) {
+                                        onSearchMessages()
+                                    } else {
+                                        onBack()
+                                    }
+                                }
                             )
                         }
                     }

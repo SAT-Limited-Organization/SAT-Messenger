@@ -908,3 +908,245 @@ test("Chat Sessions: owner can pin and unpin chats via isPinned, non-owner denie
   );
 });
 
+test("Users directory: signed-in user can list registered users; unauthenticated list denied", async () => {
+  const pastDate = new Date(Date.now() - 1000);
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await db.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice",
+      email: "alice@satlimited.com",
+      isOnline: true,
+      createdAt: pastDate,
+    });
+    await db.collection("users").doc(BOB_UID).set({
+      userId: BOB_UID,
+      displayName: "Bob",
+      email: "bob@satlimited.com",
+      isOnline: false,
+      createdAt: pastDate,
+    });
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  await assertSucceeds(aliceDb.collection("users").get());
+  await assertFails(unauthDb.collection("users").get());
+});
+
+test("Secondary usernames: /usernames reservations enforce ownership, format, no list, and /users consistency", async () => {
+  const pastDate = new Date(Date.now() - 1000);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  // Seed legacy Alice profile without createdAt to confirm update still works cleanly
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice",
+      email: "alice@satlimited.com",
+      isOnline: true,
+    });
+  });
+
+  // Invalid format or mismatched lowercase on /users rejected
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      secondaryUsername: "bad..name",
+      secondaryUsernameLower: "bad..name",
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      secondaryUsername: "Alice_Cmd",
+      secondaryUsernameLower: "Alice_Cmd",
+    })
+  );
+
+  // Valid update on legacy user doc succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      secondaryUsername: "Alice_Cmd",
+      secondaryUsernameLower: "alice_cmd",
+      updatedAt: new Date(),
+    })
+  );
+
+  // Alice reserves /usernames/alice_cmd
+  await assertSucceeds(
+    aliceDb.collection("usernames").doc("alice_cmd").set({
+      usernameLower: "alice_cmd",
+      username: "Alice_Cmd",
+      userId: ALICE_UID,
+      createdAt: pastDate,
+      updatedAt: pastDate,
+    })
+  );
+
+  // Non-lowercase key or invalid format fails
+  await assertFails(
+    bobDb.collection("usernames").doc("Bob_Handle").set({
+      usernameLower: "Bob_Handle",
+      username: "Bob_Handle",
+      userId: BOB_UID,
+      createdAt: pastDate,
+    })
+  );
+
+  // Bob can get single reservation to check availability, but cannot list /usernames
+  await assertSucceeds(bobDb.collection("usernames").doc("alice_cmd").get());
+  await assertFails(bobDb.collection("usernames").get());
+
+  // Bob cannot overwrite or delete Alice's reservation
+  await assertFails(
+    bobDb.collection("usernames").doc("alice_cmd").set({
+      usernameLower: "alice_cmd",
+      username: "alice_cmd",
+      userId: BOB_UID,
+      createdAt: pastDate,
+    })
+  );
+  await assertFails(bobDb.collection("usernames").doc("alice_cmd").delete());
+
+  // Alice can delete her own reservation
+  await assertSucceeds(aliceDb.collection("usernames").doc("alice_cmd").delete());
+});
+
+test("Calls & ICE candidates: participants can ring, exchange SDP/ICE, accept/decline/end; terminal states locked and outsiders denied", async () => {
+  const pastDate = new Date(Date.now() - 2000);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const carolDb = testEnv.authenticatedContext("carol_789").firestore();
+
+  // Carol cannot spoof callerId as Alice
+  await assertFails(
+    carolDb.collection("calls").doc("call_spoof").set({
+      id: "call_spoof",
+      callerId: ALICE_UID,
+      callerName: "Alice",
+      calleeId: BOB_UID,
+      calleeName: "Bob",
+      participantIds: [ALICE_UID, BOB_UID],
+      callType: "video",
+      status: "ringing",
+      createdAt: pastDate,
+      updatedAt: pastDate,
+    })
+  );
+
+  // Alice starts a video call to Bob
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("call_1").set({
+      id: "call_1",
+      chatId: "chat_alice_bob",
+      callerId: ALICE_UID,
+      callerName: "Alice",
+      calleeId: BOB_UID,
+      calleeName: "Bob",
+      participantIds: [ALICE_UID, BOB_UID],
+      callType: "video",
+      status: "ringing",
+      mutedParticipantIds: [],
+      videoDisabledParticipantIds: [],
+      durationSeconds: 0,
+      startedAt: pastDate,
+      createdAt: pastDate,
+      updatedAt: pastDate,
+    })
+  );
+
+  // Alice attaches SDP offer
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("call_1").update({
+      offerSdp: "v=0\r\no=- 123 2 IN IP4 127.0.0.1\r\n",
+      offerType: "offer",
+      updatedAt: new Date(),
+    })
+  );
+
+  // Carol (non-participant) cannot read call, query all calls, or add ICE candidate
+  await assertFails(carolDb.collection("calls").doc("call_1").get());
+  await assertFails(carolDb.collection("calls").get());
+  await assertFails(
+    carolDb.collection("calls").doc("call_1").collection("candidates").doc("cand_bad").set({
+      id: "cand_bad",
+      callId: "call_1",
+      senderId: "carol_789",
+      role: "caller",
+      sdpMid: "0",
+      sdpMLineIndex: 0,
+      candidate: "candidate:1 1 UDP 2122252543 192.168.1.1 5000 typ host",
+      participantIds: [ALICE_UID, BOB_UID, "carol_789"],
+      createdAt: pastDate,
+    })
+  );
+
+  // Filtered query matching Kotlin CallRepository succeeds for Bob
+  await assertSucceeds(
+    bobDb.collection("calls").where("participantIds", "array-contains", BOB_UID).get()
+  );
+
+  // Alice adds caller ICE candidate & queries filtered candidates
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("call_1").collection("candidates").doc("cand_a1").set({
+      id: "cand_a1",
+      callId: "call_1",
+      senderId: ALICE_UID,
+      role: "caller",
+      sdpMid: "0",
+      sdpMLineIndex: 0,
+      candidate: "candidate:1 1 UDP 2122252543 192.168.1.10 54321 typ host",
+      participantIds: [ALICE_UID, BOB_UID],
+      createdAt: pastDate,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("calls").doc("call_1").collection("candidates")
+      .where("participantIds", "array-contains", BOB_UID)
+      .get()
+  );
+
+  // Bob accepts the call with answer SDP
+  await assertSucceeds(
+    bobDb.collection("calls").doc("call_1").update({
+      status: "active",
+      answerSdp: "v=0\r\no=- 456 2 IN IP4 127.0.0.1\r\n",
+      answerType: "answer",
+      answeredAt: pastDate,
+      updatedAt: new Date(),
+    })
+  );
+
+  // Both can toggle mute state while active
+  await assertSucceeds(
+    bobDb.collection("calls").doc("call_1").update({
+      mutedParticipantIds: [BOB_UID],
+      videoDisabledParticipantIds: [],
+      updatedAt: new Date(),
+    })
+  );
+
+  // Bob ends active call
+  await assertSucceeds(
+    bobDb.collection("calls").doc("call_1").update({
+      status: "ended",
+      endedBy: BOB_UID,
+      endedAt: pastDate,
+      durationSeconds: 42,
+      updatedAt: new Date(),
+    })
+  );
+
+  // Terminal state locking: ended call cannot transition back to active
+  await assertFails(
+    aliceDb.collection("calls").doc("call_1").update({
+      status: "active",
+      updatedAt: new Date(),
+    })
+  );
+
+  // Participant can delete finished call history item
+  await assertSucceeds(aliceDb.collection("calls").doc("call_1").delete());
+});
+

@@ -1,5 +1,7 @@
 package com.example.data.repository
 
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
 import com.example.base.FirestoreEmulatorTestBase
 import com.example.data.model.AvailabilityStatus
 import com.example.data.model.UserProfile
@@ -600,6 +602,142 @@ class SatMessengerRepositoryRuleTest : FirestoreEmulatorTestBase() {
         }
     }
 
+    @Test
+    fun directoryUsers_onlineSyncAndOfflineCachePersistence_succeeds() {
+        runBlocking {
+            val appCtx = ApplicationProvider.getApplicationContext<Context>()
+            val aliceUid = signInTestUser(ALICE_EMAIL)
+            val aliceRepo = UserRepository(firestore, appCtx)
+            withTimeout(DEFAULT_TIMEOUT_MS) {
+                aliceRepo.ensureProfileSynced(
+                    UserProfile(
+                        userId = aliceUid,
+                        displayName = "Alice Directory",
+                        email = ALICE_EMAIL,
+                        isOnline = true
+                    )
+                ).getOrThrow()
+            }
+
+            val bobUid = signInTestUser(BOB_EMAIL)
+            val bobRepo = UserRepository(firestore, appCtx)
+            withTimeout(DEFAULT_TIMEOUT_MS) {
+                bobRepo.ensureProfileSynced(
+                    UserProfile(
+                        userId = bobUid,
+                        displayName = "Bob Directory",
+                        email = BOB_EMAIL,
+                        isOnline = true
+                    )
+                ).getOrThrow()
+            }
+
+            // Online list query & snapshot stream both return registered users AND populate local cache
+            val fetched = withTimeout(DEFAULT_TIMEOUT_MS) {
+                bobRepo.fetchAllDirectoryUsers(preferServer = true)
+            }
+            assertTrue("Expected Alice in fetched directory users", fetched.any { it.userId == aliceUid })
+            assertTrue("Expected Bob in fetched directory users", fetched.any { it.userId == bobUid })
+
+            val observed = withTimeout(FLOW_TIMEOUT_MS) {
+                bobRepo.observeDirectoryUsers().first { event ->
+                    event.users.any { it.userId == aliceUid } && event.users.any { it.userId == bobUid }
+                }
+            }
+            assertTrue(observed.users.size >= 2)
+
+            // Verify persisted offline cache retains registered users for offline startup
+            val cached = bobRepo.loadCachedDirectoryUsers(bobUid)
+            assertTrue("Expected Alice in persisted offline cache", cached.any { it.userId == aliceUid })
+            assertNotNull(bobRepo.getLastDirectorySyncTimeMs(bobUid))
+        }
+    }
+
+    @Test
+    fun secondaryUsername_atomicReservationConflictReleaseAndClear_succeeds() {
+        runBlocking {
+            val aliceUid = signInTestUser(ALICE_EMAIL)
+            val aliceRepo = UserRepository(firestore)
+            withTimeout(DEFAULT_TIMEOUT_MS) {
+                aliceRepo.ensureProfileSynced(
+                    UserProfile(
+                        userId = aliceUid,
+                        displayName = "Alice Handle",
+                        email = ALICE_EMAIL,
+                        isOnline = true
+                    )
+                ).getOrThrow()
+            }
+
+            val handleOne = "sat_alpha_${System.currentTimeMillis() % 100000}"
+            val handleTwo = "sat_beta_${System.currentTimeMillis() % 100000}"
+
+            val availBefore = withTimeout(DEFAULT_TIMEOUT_MS) {
+                aliceRepo.checkSecondaryUsernameAvailability(handleOne).getOrThrow()
+            }
+            assertTrue("Expected fresh secondary username to be available", availBefore)
+
+            val claimRes = withTimeout(DEFAULT_TIMEOUT_MS) {
+                aliceRepo.updateSecondaryUsername(handleOne)
+            }
+            assertTrue("Expected initial secondary username claim to succeed", claimRes.isSuccess)
+
+            // Bob sees handleOne as unavailable and cannot claim it
+            val bobUid = signInTestUser(BOB_EMAIL)
+            val bobRepo = UserRepository(firestore)
+            withTimeout(DEFAULT_TIMEOUT_MS) {
+                bobRepo.ensureProfileSynced(
+                    UserProfile(
+                        userId = bobUid,
+                        displayName = "Bob Handle",
+                        email = BOB_EMAIL,
+                        isOnline = true
+                    )
+                ).getOrThrow()
+            }
+
+            val availForBob = withTimeout(DEFAULT_TIMEOUT_MS) {
+                bobRepo.checkSecondaryUsernameAvailability(handleOne.uppercase()).getOrThrow()
+            }
+            assertTrue("Expected claimed username to be unavailable for Bob", !availForBob)
+
+            val bobStealAttempt = withTimeout(DEFAULT_TIMEOUT_MS) {
+                bobRepo.updateSecondaryUsername(handleOne)
+            }
+            assertTrue("Expected duplicate username claim by Bob to fail", bobStealAttempt.isFailure)
+
+            // Alice changes to handleTwo -> releases handleOne for Bob
+            signInTestUser(ALICE_EMAIL)
+            val changeRes = withTimeout(DEFAULT_TIMEOUT_MS) {
+                aliceRepo.updateSecondaryUsername(handleTwo)
+            }
+            assertTrue("Expected Alice changing to handleTwo to succeed", changeRes.isSuccess)
+
+            signInTestUser(BOB_EMAIL)
+            val handleOneReleased = withTimeout(DEFAULT_TIMEOUT_MS) {
+                bobRepo.checkSecondaryUsernameAvailability(handleOne).getOrThrow()
+            }
+            assertTrue("Expected old handleOne to be released after Alice changed", handleOneReleased)
+
+            // Alice clears handleTwo -> releases handleTwo cleanly
+            signInTestUser(ALICE_EMAIL)
+            val clearRes = withTimeout(DEFAULT_TIMEOUT_MS) {
+                aliceRepo.clearSecondaryUsername()
+            }
+            assertTrue("Expected clearSecondaryUsername to succeed", clearRes.isSuccess)
+            val aliceProfileAfterClear = withTimeout(DEFAULT_TIMEOUT_MS) {
+                aliceRepo.getUserProfile(aliceUid)
+            }
+            assertEquals(null, aliceProfileAfterClear?.secondaryUsername)
+
+            signInTestUser(BOB_EMAIL)
+            val handleTwoReleased = withTimeout(DEFAULT_TIMEOUT_MS) {
+                bobRepo.checkSecondaryUsernameAvailability(handleTwo).getOrThrow()
+            }
+            assertTrue("Expected handleTwo to be available after Alice cleared it", handleTwoReleased)
+        }
+    }
+
     private companion object {
         const val ALICE_EMAIL = "alice_test@satlimited.com"
         const val BOB_EMAIL = "bob_test@satlimited.com"
@@ -607,4 +745,5 @@ class SatMessengerRepositoryRuleTest : FirestoreEmulatorTestBase() {
         const val FLOW_TIMEOUT_MS = 4000L
     }
 }
+
 

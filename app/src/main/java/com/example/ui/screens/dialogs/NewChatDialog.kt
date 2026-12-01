@@ -27,8 +27,10 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -39,6 +41,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -73,7 +76,10 @@ fun NewChatDialog(
     onCreateGroup: (String, List<String>, String?) -> Unit,
     onCreateGroupWithIcon: ((String, List<String>, String?, String?) -> Unit)? = null,
     onOpenJoinInvite: (() -> Unit)? = null,
-    onOpenFindFriends: (() -> Unit)? = null
+    onOpenFindFriends: (() -> Unit)? = null,
+    isSyncingDirectory: Boolean = false,
+    isDirectoryFromCache: Boolean = false,
+    onRefreshDirectory: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -231,7 +237,40 @@ fun NewChatDialog(
                         .testTag("colleague_search_input")
                 )
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = when {
+                            isSyncingDirectory -> "Syncing registered directory..."
+                            isDirectoryFromCache -> "${filteredUsers.size} user(s) from offline cache"
+                            else -> "${filteredUsers.size} registered user(s)"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (onRefreshDirectory != null) {
+                        TextButton(
+                            onClick = onRefreshDirectory,
+                            enabled = !isSyncingDirectory,
+                            modifier = Modifier.testTag("new_chat_sync_directory_button")
+                        ) {
+                            if (isSyncingDirectory) {
+                                CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(imageVector = Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(15.dp))
+                            }
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(if (isSyncingDirectory) "Syncing" else "Sync")
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
 
                 LazyColumn(
                     modifier = Modifier

@@ -2,6 +2,7 @@ package com.example.util
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.util.Log
 import com.example.BuildConfig
 import com.google.firebase.FirebaseApp
@@ -23,14 +24,32 @@ internal enum class AppCheckProviderChoice {
     RECAPTCHA
 }
 
+internal fun isProbablyEmulator(): Boolean {
+    return (Build.BRAND.startsWith("generic") && Build.DEVICE.startsWith("generic")) ||
+        Build.FINGERPRINT.startsWith("generic") ||
+        Build.FINGERPRINT.startsWith("unknown") ||
+        Build.HARDWARE.contains("goldfish") ||
+        Build.HARDWARE.contains("ranchu") ||
+        Build.MODEL.contains("google_sdk") ||
+        Build.MODEL.contains("Emulator") ||
+        Build.MODEL.contains("Android SDK built for x86") ||
+        Build.MANUFACTURER.contains("Genymotion") ||
+        Build.PRODUCT.contains("sdk_gphone") ||
+        Build.PRODUCT.contains("google_sdk") ||
+        Build.PRODUCT.contains("sdk") ||
+        Build.PRODUCT.contains("emulator") ||
+        Build.PRODUCT.contains("simulator")
+}
+
 internal fun resolveAppCheckProviderChoice(
     isDebugBuild: Boolean,
     intentDebugToken: String?,
     hasExplicitStoredDebugToken: Boolean,
-    recaptchaSiteKey: String?
+    recaptchaSiteKey: String?,
+    isEmulator: Boolean = false
 ): AppCheckProviderChoice {
     if (isDebugBuild) {
-        if (!intentDebugToken.isNullOrBlank() || hasExplicitStoredDebugToken) {
+        if (!intentDebugToken.isNullOrBlank() || hasExplicitStoredDebugToken || isEmulator) {
             return AppCheckProviderChoice.DEBUG
         }
         if (!recaptchaSiteKey.isNullOrBlank()) {
@@ -74,7 +93,8 @@ fun configureAppCheck(context: Context, intent: Intent?) {
             isDebugBuild = BuildConfig.DEBUG,
             intentDebugToken = intentDebugToken,
             hasExplicitStoredDebugToken = hasExplicitStoredDebugToken,
-            recaptchaSiteKey = recaptchaSiteKey
+            recaptchaSiteKey = recaptchaSiteKey,
+            isEmulator = isProbablyEmulator()
         )
 
         when (choice) {

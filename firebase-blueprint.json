@@ -25,6 +25,19 @@
       },
       "required": ["userId", "displayName", "email", "createdAt"]
     },
+    "UsernameReservation": {
+      "title": "UsernameReservation",
+      "description": "Atomic unique index reserving lowercase secondary usernames to prevent duplicates.",
+      "type": "object",
+      "properties": {
+        "usernameLower": { "type": "string", "description": "Lowercase unique secondary username key matching document ID" },
+        "username": { "type": "string", "description": "Preserved-case secondary username" },
+        "userId": { "type": "string", "description": "Owner user ID matching Auth UID" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Reservation creation timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Reservation update timestamp" }
+      },
+      "required": ["usernameLower", "username", "userId", "createdAt"]
+    },
     "FriendRequest": {
       "title": "FriendRequest",
       "description": "Two-way friend request between SAT Messenger users.",
@@ -245,12 +258,65 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "Update timestamp" }
       },
       "required": ["id", "name", "creatorId", "createdAt"]
+    },
+    "CallSession": {
+      "title": "CallSession",
+      "description": "Real-time voice or video call signaling session and call history log between SAT Messenger users.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Call document identifier" },
+        "chatId": { "type": "string", "description": "Associated chat or room ID" },
+        "callerId": { "type": "string", "description": "Initiating user UID" },
+        "callerName": { "type": "string", "description": "Initiating user display name" },
+        "callerAvatarUrl": { "type": "string", "description": "Optional caller avatar URL" },
+        "calleeId": { "type": "string", "description": "Primary recipient user UID" },
+        "calleeName": { "type": "string", "description": "Primary recipient display name" },
+        "calleeAvatarUrl": { "type": "string", "description": "Optional callee avatar URL" },
+        "participantIds": { "type": "array", "description": "Participant UIDs authorized to read/participate in this call" },
+        "callType": { "type": "string", "enum": ["audio", "video"], "description": "Call media modality" },
+        "status": { "type": "string", "enum": ["ringing", "active", "ended", "declined", "missed"], "description": "Lifecycle state of the call" },
+        "offerSdp": { "type": "string", "description": "WebRTC SDP offer payload" },
+        "offerType": { "type": "string", "enum": ["offer"], "description": "WebRTC offer type" },
+        "answerSdp": { "type": "string", "description": "WebRTC SDP answer payload" },
+        "answerType": { "type": "string", "enum": ["answer"], "description": "WebRTC answer type" },
+        "mutedParticipantIds": { "type": "array", "description": "UIDs currently muted in the call" },
+        "videoDisabledParticipantIds": { "type": "array", "description": "UIDs with local camera disabled" },
+        "durationSeconds": { "type": "integer", "description": "Total active call duration in seconds" },
+        "endedBy": { "type": "string", "description": "UID that ended or declined the call" },
+        "startedAt": { "type": "string", "format": "date-time", "description": "Server timestamp when ringing began" },
+        "answeredAt": { "type": "string", "format": "date-time", "description": "Server timestamp when call became active" },
+        "endedAt": { "type": "string", "format": "date-time", "description": "Server timestamp when call terminated" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp (FieldValue.serverTimestamp)" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last update timestamp (FieldValue.serverTimestamp)" }
+      },
+      "required": ["id", "callerId", "callerName", "calleeId", "calleeName", "participantIds", "callType", "status", "createdAt"]
+    },
+    "CallCandidate": {
+      "title": "CallCandidate",
+      "description": "WebRTC ICE candidate exchanged via Firestore signaling subcollection.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Candidate document identifier" },
+        "callId": { "type": "string", "description": "Parent call ID" },
+        "senderId": { "type": "string", "description": "UID of candidate sender" },
+        "role": { "type": "string", "enum": ["caller", "callee"], "description": "Signaling role" },
+        "sdpMid": { "type": "string", "description": "Media stream identification" },
+        "sdpMLineIndex": { "type": "integer", "description": "Media description line index" },
+        "candidate": { "type": "string", "description": "SDP ICE candidate attribute string" },
+        "participantIds": { "type": "array", "description": "Denormalized call participant UIDs" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp (FieldValue.serverTimestamp)" }
+      },
+      "required": ["id", "callId", "senderId", "role", "sdpMid", "sdpMLineIndex", "candidate", "participantIds", "createdAt"]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "User profile and presence registry"
+    },
+    "/usernames/{usernameLower}": {
+      "schema": { "$ref": "#/entities/UsernameReservation" },
+      "description": "Atomic uniqueness index for secondary usernames"
     },
     "/users/{userId}/settings/privacy": {
       "schema": { "$ref": "#/entities/PrivacySettings" },
@@ -263,6 +329,10 @@
     "/users/{userId}/contacts/{contactId}": {
       "schema": { "$ref": "#/entities/ContactEntry" },
       "description": "Saved friends and colleague bookmarks"
+    },
+    "/users/{userId}/chatSessions/{chatId}": {
+      "schema": { "$ref": "#/entities/ChatSession" },
+      "description": "Per-user pinned chat session metadata"
     },
     "/chats/{chatId}": {
       "schema": { "$ref": "#/entities/Chat" },
@@ -299,6 +369,14 @@
     "/friendRequests/{requestId}": {
       "schema": { "$ref": "#/entities/FriendRequest" },
       "description": "Two-way friend requests between SAT Messenger users"
+    },
+    "/calls/{callId}": {
+      "schema": { "$ref": "#/entities/CallSession" },
+      "description": "Real-time voice and video call signaling and call history"
+    },
+    "/calls/{callId}/candidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/CallCandidate" },
+      "description": "WebRTC ICE candidates for call setup"
     }
   }
 }

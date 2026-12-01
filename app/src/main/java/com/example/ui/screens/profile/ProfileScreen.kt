@@ -1,5 +1,8 @@
 package com.example.ui.screens.profile
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -32,13 +35,21 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AlternateEmail
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.BrightnessAuto
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.HelpOutline
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PermMedia
 import androidx.compose.material.icons.filled.Person
@@ -49,11 +60,13 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -64,6 +77,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -102,7 +118,10 @@ import com.example.ui.theme.SatElectricBlue
 import com.example.ui.theme.SatErrorRed
 import com.example.ui.theme.SatOnlineGreen
 import com.example.ui.theme.SatTeal
+import com.example.ui.theme.SatWarningAmber
+import com.example.ui.theme.ThemeMode
 import com.example.util.MediaAttachmentHelper
+import com.example.util.SecondaryUsernameAvailability
 import com.example.util.UsernamePolicy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -119,6 +138,11 @@ fun ProfileScreen(
     onUpdateAvatar: (String?) -> Unit = {},
     onUpdateSecondaryUsername: (String) -> Unit = {},
     secondaryUsernameFeedback: Pair<Boolean, String>? = null,
+    isUpdatingSecondaryUsername: Boolean = false,
+    secondaryUsernameAvailability: SecondaryUsernameAvailability = SecondaryUsernameAvailability.Idle,
+    onCheckSecondaryUsernameAvailability: (String) -> Unit = {},
+    onClearSecondaryUsername: () -> Unit = {},
+    onClearSecondaryUsernameFeedback: () -> Unit = {},
     onUpdateAvailability: (AvailabilityStatus) -> Unit = {},
     onUpdatePrivacy: (readReceipts: Boolean, lastSeenVisible: Boolean) -> Unit,
     onUnblockUser: (String) -> Unit,
@@ -136,10 +160,14 @@ fun ProfileScreen(
     onDownloadUpdate: (AppReleaseInfo) -> Unit = {},
     hasContactsPermission: Boolean = true,
     hasMicrophonePermission: Boolean = true,
+    hasCameraPermission: Boolean = true,
     onRequestContactsPermission: () -> Unit = {},
     onRequestMicrophonePermission: () -> Unit = {},
+    onRequestCameraPermission: () -> Unit = {},
     onRequestAllRequiredPermissions: () -> Unit = {},
     onOpenAppSettings: () -> Unit = {},
+    selectedThemeMode: ThemeMode = ThemeMode.SYSTEM,
+    onSelectThemeMode: (ThemeMode) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
@@ -224,6 +252,7 @@ fun ProfileScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .padding(horizontal = 20.dp)
+                .testTag("profile_settings_list")
         ) {
             item {
                 Spacer(modifier = Modifier.height(16.dp))
@@ -482,18 +511,99 @@ fun ProfileScreen(
                             color = SatTeal.copy(alpha = 0.12f),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Text(
-                                    text = "Primary Username (from email)",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = SatTeal,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = userProfile?.primaryUsernameHandle ?: "@user",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Primary Username (from email)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SatTeal,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = userProfile?.primaryUsernameHandle ?: "@user",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        val handle = userProfile?.primaryUsernameHandle ?: "@user"
+                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        clipboard.setPrimaryClip(ClipData.newPlainText("Primary Username", handle))
+                                        Toast.makeText(context, "Copied $handle", Toast.LENGTH_SHORT).show()
+                                    },
+                                    modifier = Modifier.testTag("copy_primary_username_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ContentCopy,
+                                        contentDescription = "Copy primary username",
+                                        tint = SatTeal,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (!userProfile?.secondaryUsernameHandle.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = SatElectricBlue.copy(alpha = 0.12f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Active Secondary Handle",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = SatElectricBlue,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = userProfile?.secondaryUsernameHandle ?: "",
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            val handle = userProfile?.secondaryUsernameHandle ?: return@IconButton
+                                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                            clipboard.setPrimaryClip(ClipData.newPlainText("Secondary Username", handle))
+                                            Toast.makeText(context, "Copied $handle", Toast.LENGTH_SHORT).show()
+                                        },
+                                        modifier = Modifier.testTag("copy_secondary_username_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.ContentCopy,
+                                            contentDescription = "Copy secondary username",
+                                            tint = SatElectricBlue,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = onClearSecondaryUsername,
+                                        enabled = !isUpdatingSecondaryUsername,
+                                        modifier = Modifier.testTag("clear_secondary_username_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.DeleteOutline,
+                                            contentDescription = "Remove secondary username",
+                                            tint = SatErrorRed,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
 
@@ -516,21 +626,120 @@ fun ProfileScreen(
                             modifier = Modifier.testTag("secondary_username_policy_status")
                         )
 
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Info,
+                                    contentDescription = null,
+                                    tint = SatElectricBlue,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Rules: 3–30 chars (letters, numbers, '.' or '_', no '..'). Verified globally unique via /usernames index. Up to 3 changes/day, 10-day cooldown.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
                         Spacer(modifier = Modifier.height(10.dp))
 
                         OutlinedTextField(
                             value = secondaryUsernameInput,
-                            onValueChange = { secondaryUsernameInput = it.replace(" ", "") },
+                            onValueChange = { raw ->
+                                val cleaned = raw.replace(" ", "").removePrefix("@")
+                                secondaryUsernameInput = cleaned
+                                onClearSecondaryUsernameFeedback()
+                                onCheckSecondaryUsernameAvailability(cleaned)
+                            },
                             label = { Text("Choose Unpicked Secondary Username") },
                             placeholder = { Text("e.g. sat_commander") },
                             prefix = { Text("@") },
-                            enabled = secondaryUsernameStatus.canChangeNow,
+                            enabled = secondaryUsernameStatus.canChangeNow && !isUpdatingSecondaryUsername,
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("secondary_username_input")
                         )
+
+                        val normalizedDraft = UsernamePolicy.normalize(secondaryUsernameInput)
+                        if (normalizedDraft.isNotBlank()) {
+                            val availabilityUi: Triple<Color, ImageVector, String>? = when (secondaryUsernameAvailability) {
+                                is SecondaryUsernameAvailability.Available -> Triple(
+                                    SatOnlineGreen,
+                                    Icons.Default.CheckCircle,
+                                    "@${secondaryUsernameAvailability.username} is available!"
+                                )
+                                is SecondaryUsernameAvailability.Taken -> Triple(
+                                    SatErrorRed,
+                                    Icons.Default.ErrorOutline,
+                                    "@${secondaryUsernameAvailability.username} is already taken."
+                                )
+                                is SecondaryUsernameAvailability.Invalid -> Triple(
+                                    SatErrorRed,
+                                    Icons.Default.ErrorOutline,
+                                    secondaryUsernameAvailability.reason
+                                )
+                                is SecondaryUsernameAvailability.Checking -> Triple(
+                                    SatTeal,
+                                    Icons.Default.Sync,
+                                    "Checking availability for @${secondaryUsernameAvailability.username}..."
+                                )
+                                is SecondaryUsernameAvailability.Current -> Triple(
+                                    SatElectricBlue,
+                                    Icons.Default.CheckCircle,
+                                    "Current secondary handle."
+                                )
+                                is SecondaryUsernameAvailability.UnverifiedOffline -> Triple(
+                                    SatWarningAmber,
+                                    Icons.Default.Info,
+                                    "Valid format • Connect to internet to verify uniqueness."
+                                )
+                                SecondaryUsernameAvailability.Idle -> {
+                                    if (!UsernamePolicy.isValidFormat(normalizedDraft)) {
+                                        Triple(
+                                            SatErrorRed,
+                                            Icons.Default.ErrorOutline,
+                                            "Use 3–30 chars: letters, numbers, '.' or '_' (no '..')."
+                                        )
+                                    } else {
+                                        null
+                                    }
+                                }
+                            }
+                            if (availabilityUi != null) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.testTag("secondary_username_availability_status")
+                                ) {
+                                    Icon(
+                                        imageVector = availabilityUi.second,
+                                        contentDescription = null,
+                                        tint = availabilityUi.first,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = availabilityUi.third,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = availabilityUi.first,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                            }
+                        }
 
                         if (secondaryUsernameFeedback != null) {
                             Spacer(modifier = Modifier.height(8.dp))
@@ -541,7 +750,9 @@ fun ProfileScreen(
                                 } else {
                                     SatErrorRed.copy(alpha = 0.14f)
                                 },
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("secondary_username_feedback_banner")
                             ) {
                                 Text(
                                     text = secondaryUsernameFeedback.second,
@@ -554,23 +765,161 @@ fun ProfileScreen(
 
                         Spacer(modifier = Modifier.height(12.dp))
 
+                        val isTakenNow = secondaryUsernameAvailability is SecondaryUsernameAvailability.Taken
+                        val isInvalidFormatNow = secondaryUsernameAvailability is SecondaryUsernameAvailability.Invalid ||
+                            (normalizedDraft.isNotBlank() && !UsernamePolicy.isValidFormat(normalizedDraft))
+
                         Button(
                             onClick = { onUpdateSecondaryUsername(secondaryUsernameInput) },
-                            enabled = secondaryUsernameStatus.canChangeNow && secondaryUsernameInput.isNotBlank(),
+                            enabled = secondaryUsernameStatus.canChangeNow &&
+                                !isUpdatingSecondaryUsername &&
+                                normalizedDraft.isNotBlank() &&
+                                !isTakenNow &&
+                                !isInvalidFormatNow,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("save_secondary_username_button")
                         ) {
-                            Icon(imageVector = Icons.Default.AlternateEmail, contentDescription = null, modifier = Modifier.size(18.dp))
+                            if (isUpdatingSecondaryUsername) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Color.White
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Updating Username...")
+                            } else {
+                                Icon(imageVector = Icons.Default.AlternateEmail, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    if (secondaryUsernameStatus.currentUsername == null) {
+                                        "Claim Secondary Username"
+                                    } else {
+                                        "Change Secondary Username (${secondaryUsernameStatus.remainingChangesToday}/3 today)"
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                // Appearance & Theme Card
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    shape = RoundedCornerShape(16.dp),
+                    elevation = CardDefaults.cardElevation(2.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("theme_settings_card")
+                ) {
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Palette,
+                                contentDescription = null,
+                                tint = SatElectricBlue
+                            )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                if (secondaryUsernameStatus.currentUsername == null) {
-                                    "Claim Secondary Username"
-                                } else {
-                                    "Change Secondary Username (${secondaryUsernameStatus.remainingChangesToday}/3 today)"
-                                }
+                                text = stringResource(R.string.settings_appearance_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
                             )
+                        }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        Text(
+                            text = stringResource(R.string.settings_appearance_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        val themeOptions = listOf(
+                            Triple(ThemeMode.SYSTEM, R.string.theme_mode_system, Icons.Default.BrightnessAuto),
+                            Triple(ThemeMode.LIGHT, R.string.theme_mode_light, Icons.Default.LightMode),
+                            Triple(ThemeMode.DARK, R.string.theme_mode_dark, Icons.Default.DarkMode)
+                        )
+
+                        SingleChoiceSegmentedButtonRow(
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            themeOptions.forEachIndexed { index, (mode, labelRes, icon) ->
+                                val isSelected = selectedThemeMode == mode
+                                val tag = when (mode) {
+                                    ThemeMode.SYSTEM -> "theme_option_system"
+                                    ThemeMode.LIGHT -> "theme_option_light"
+                                    ThemeMode.DARK -> "theme_option_dark"
+                                }
+                                SegmentedButton(
+                                    selected = isSelected,
+                                    onClick = { onSelectThemeMode(mode) },
+                                    shape = SegmentedButtonDefaults.itemShape(
+                                        index = index,
+                                        count = themeOptions.size
+                                    ),
+                                    icon = {
+                                        SegmentedButtonDefaults.Icon(active = isSelected) {
+                                            Icon(
+                                                imageVector = icon,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag(tag)
+                                ) {
+                                    Text(
+                                        text = stringResource(labelRes),
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        val activeDescription = when (selectedThemeMode) {
+                            ThemeMode.SYSTEM -> stringResource(R.string.theme_mode_system_desc)
+                            ThemeMode.LIGHT -> stringResource(R.string.theme_mode_light_desc)
+                            ThemeMode.DARK -> stringResource(R.string.theme_mode_dark_desc)
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = when (selectedThemeMode) {
+                                        ThemeMode.SYSTEM -> Icons.Default.BrightnessAuto
+                                        ThemeMode.LIGHT -> Icons.Default.LightMode
+                                        ThemeMode.DARK -> Icons.Default.DarkMode
+                                    },
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = activeDescription,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.testTag("theme_active_description")
+                                )
+                            }
                         }
                     }
                 }
@@ -777,9 +1126,10 @@ fun ProfileScreen(
                 val grantedRuntimeCount = listOf(
                     hasContactsPermission,
                     hasMicrophonePermission,
+                    hasCameraPermission,
                     hasNotificationPermission
                 ).count { it }
-                val hasMissingRuntimePermissions = grantedRuntimeCount < 3
+                val hasMissingRuntimePermissions = grantedRuntimeCount < 4
 
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -823,7 +1173,7 @@ fun ProfileScreen(
                                 }
                             ) {
                                 Text(
-                                    text = "$grantedRuntimeCount/3 Runtime + Media",
+                                    text = "$grantedRuntimeCount/4 Runtime + Media",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = if (!hasMissingRuntimePermissions) SatOnlineGreen else SatTeal,
@@ -879,13 +1229,31 @@ fun ProfileScreen(
                             icon = Icons.Default.Mic,
                             iconTint = SatTeal,
                             title = "Microphone (RECORD_AUDIO)",
-                            description = "Records voice clips directly inside direct and group conversations.",
+                            description = "Records voice clips and captures audio during voice and video calls.",
                             statusLabel = if (hasMicrophonePermission) "Allowed" else "Permission Needed",
                             statusColor = if (hasMicrophonePermission) SatOnlineGreen else SatErrorRed,
                             statusTag = "permission_microphone_status",
                             actionLabel = if (!hasMicrophonePermission) "Allow Mic" else null,
                             actionTag = "grant_microphone_permission_button",
                             onActionClick = onRequestMicrophonePermission
+                        )
+
+                        HorizontalDivider(
+                            modifier = Modifier.padding(vertical = 12.dp),
+                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
+                        )
+
+                        PermissionStatusRow(
+                            icon = Icons.Default.Videocam,
+                            iconTint = SatElectricBlue,
+                            title = "Camera (CAMERA)",
+                            description = "Streams live camera video during peer-to-peer SAT video calls.",
+                            statusLabel = if (hasCameraPermission) "Allowed" else "Permission Needed",
+                            statusColor = if (hasCameraPermission) SatOnlineGreen else SatErrorRed,
+                            statusTag = "permission_camera_status",
+                            actionLabel = if (!hasCameraPermission) "Allow Camera" else null,
+                            actionTag = "grant_camera_permission_button",
+                            onActionClick = onRequestCameraPermission
                         )
 
                         HorizontalDivider(

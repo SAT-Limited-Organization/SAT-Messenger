@@ -102,6 +102,16 @@ data class SecondaryUsernameStatus(
     val statusSummary: String
 )
 
+sealed interface SecondaryUsernameAvailability {
+    data object Idle : SecondaryUsernameAvailability
+    data class Current(val username: String) : SecondaryUsernameAvailability
+    data class Invalid(val reason: String) : SecondaryUsernameAvailability
+    data class Checking(val username: String) : SecondaryUsernameAvailability
+    data class Available(val username: String) : SecondaryUsernameAvailability
+    data class Taken(val username: String) : SecondaryUsernameAvailability
+    data class UnverifiedOffline(val username: String) : SecondaryUsernameAvailability
+}
+
 object UsernamePolicy {
     const val MAX_CHANGES_PER_DAY = 3
     const val COOLDOWN_DAYS = 10L

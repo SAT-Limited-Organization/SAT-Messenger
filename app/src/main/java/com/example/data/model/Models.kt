@@ -354,3 +354,93 @@ data class Report(
     val details: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null
 )
+
+enum class CallType(val raw: String, val label: String) {
+    AUDIO("audio", "Voice Call"),
+    VIDEO("video", "Video Call");
+
+    companion object {
+        fun fromRaw(raw: String?): CallType {
+            return entries.firstOrNull { it.raw.equals(raw?.trim(), ignoreCase = true) } ?: AUDIO
+        }
+    }
+}
+
+enum class CallStatus(val raw: String, val isTerminal: Boolean) {
+    RINGING("ringing", false),
+    ACTIVE("active", false),
+    ENDED("ended", true),
+    DECLINED("declined", true),
+    MISSED("missed", true);
+
+    companion object {
+        fun fromRaw(raw: String?): CallStatus {
+            return entries.firstOrNull { it.raw.equals(raw?.trim(), ignoreCase = true) } ?: RINGING
+        }
+    }
+}
+
+@IgnoreExtraProperties
+data class CallSession(
+    val id: String = "",
+    val chatId: String? = null,
+    val callerId: String = "",
+    val callerName: String = "",
+    val callerAvatarUrl: String? = null,
+    val calleeId: String = "",
+    val calleeName: String = "",
+    val calleeAvatarUrl: String? = null,
+    val participantIds: List<String> = emptyList(),
+    val callType: String = CallType.AUDIO.raw,
+    val status: String = CallStatus.RINGING.raw,
+    val offerSdp: String? = null,
+    val offerType: String? = null,
+    val answerSdp: String? = null,
+    val answerType: String? = null,
+    val mutedParticipantIds: List<String> = emptyList(),
+    val videoDisabledParticipantIds: List<String> = emptyList(),
+    val durationSeconds: Int = 0,
+    val endedBy: String? = null,
+    @ServerTimestamp val startedAt: Timestamp? = null,
+    @ServerTimestamp val answeredAt: Timestamp? = null,
+    @ServerTimestamp val endedAt: Timestamp? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun resolvedCallType(): CallType = CallType.fromRaw(callType)
+
+    fun resolvedStatus(): CallStatus = CallStatus.fromRaw(status)
+
+    fun isTerminal(): Boolean = resolvedStatus().isTerminal
+
+    fun isVideoCall(): Boolean = resolvedCallType() == CallType.VIDEO
+
+    fun isParticipantMuted(userId: String): Boolean = mutedParticipantIds.contains(userId)
+
+    fun isParticipantVideoDisabled(userId: String): Boolean = videoDisabledParticipantIds.contains(userId)
+
+    fun peerId(currentUserId: String): String =
+        if (callerId == currentUserId) calleeId else callerId
+
+    fun peerName(currentUserId: String): String {
+        val raw = if (callerId == currentUserId) calleeName else callerName
+        return raw.takeIf { it.isNotBlank() } ?: "Colleague"
+    }
+
+    fun peerAvatarUrl(currentUserId: String): String? =
+        if (callerId == currentUserId) calleeAvatarUrl else callerAvatarUrl
+}
+
+@IgnoreExtraProperties
+data class CallCandidate(
+    val id: String = "",
+    val callId: String = "",
+    val senderId: String = "",
+    val role: String = "caller", // "caller" or "callee"
+    val sdpMid: String = "0",
+    val sdpMLineIndex: Int = 0,
+    val candidate: String = "",
+    val participantIds: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
