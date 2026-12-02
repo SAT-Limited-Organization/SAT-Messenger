@@ -144,6 +144,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -2076,7 +2077,9 @@ private fun InChatMessageSearchBar(
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = if (matchCount > 0) SatElectricBlue.copy(alpha = 0.16f) else SatErrorRed.copy(alpha = 0.15f),
-                        modifier = Modifier.testTag("chat_search_match_count")
+                        modifier = Modifier
+                            .semantics(mergeDescendants = true) {}
+                            .testTag("chat_search_match_count")
                     ) {
                         Text(
                             text = countLabel,

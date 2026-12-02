@@ -143,18 +143,19 @@ class SearchAndCallingUiTest {
             .performTextInput("orbital")
         composeRule.waitForIdle()
 
-        // m1 and m3 match; deleted m4 is excluded
-        composeRule.onNodeWithTag("chat_search_match_count").assertTextEquals("1/2")
-        composeRule.onNodeWithTag("message_bubble_m1").assertIsDisplayed()
-        assertEquals(0, composeRule.onAllNodesWithTag("message_bubble_m2").fetchSemanticsNodes().size)
-
-        composeRule.onNodeWithTag("chat_search_next_button").performClick()
-        composeRule.waitForIdle()
+        // m1 and m3 match; deleted m4 is excluded; newest match (m3 -> 2/2) is focused first
         composeRule.onNodeWithTag("chat_search_match_count").assertTextEquals("2/2")
+        composeRule.onNodeWithTag("chat_bubble_m1").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat_bubble_m3").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("chat_bubble_m2").fetchSemanticsNodes().size)
 
         composeRule.onNodeWithTag("chat_search_prev_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("chat_search_match_count").assertTextEquals("1/2")
+
+        composeRule.onNodeWithTag("chat_search_next_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat_search_match_count").assertTextEquals("2/2")
 
         composeRule.onNodeWithTag("chat_search_clear_button").performClick()
         composeRule.waitForIdle()
@@ -164,7 +165,7 @@ class SearchAndCallingUiTest {
 
         composeRule.onNodeWithTag("chat_search_close_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("message_bubble_m2").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat_bubble_m2").assertIsDisplayed()
     }
 
     @Test

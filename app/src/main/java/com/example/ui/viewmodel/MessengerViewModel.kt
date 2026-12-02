@@ -2133,7 +2133,7 @@ class MessengerViewModel(
     }
 
     fun startCallFromActiveChat(isVideo: Boolean) {
-        val uid = authRepository.currentUser?.uid ?: return
+        val uid = authRepository.getCurrentUser()?.uid ?: return
         val chat = _activeChat.value ?: return
         if (chat.type == "group") {
             _toastMessage.value = "1-on-1 calling is supported in direct conversations."
@@ -2155,7 +2155,7 @@ class MessengerViewModel(
         isVideo: Boolean,
         chatId: String? = null
     ) {
-        val currentUser = authRepository.currentUser ?: return
+        val currentUser = authRepository.getCurrentUser() ?: return
         val uid = currentUser.uid
         if (targetUser.userId.isBlank() || targetUser.userId == uid) {
             _toastMessage.value = "Select another colleague to call."
@@ -2206,7 +2206,7 @@ class MessengerViewModel(
     }
 
     fun acceptIncomingCall(callId: String? = null) {
-        val uid = authRepository.currentUser?.uid ?: return
+        val uid = authRepository.getCurrentUser()?.uid ?: return
         val target = callId?.let { id ->
             _calls.value.firstOrNull { it.id == id } ?: _incomingCall.value?.takeIf { it.id == id }
         } ?: _incomingCall.value ?: return
@@ -2330,7 +2330,7 @@ class MessengerViewModel(
     }
 
     fun handleCallNotificationIntent(callId: String, action: String?) {
-        val uid = authRepository.currentUser?.uid
+        val uid = authRepository.getCurrentUser()?.uid
         if (uid == null) {
             pendingCallAction = callId to action
             return
@@ -2417,7 +2417,7 @@ class MessengerViewModel(
             delay(45_000L)
             val active = _activeCall.value
             if (active != null && active.id == callId && active.resolvedStatus() == CallStatus.RINGING) {
-                val peerName = active.peerName(authRepository.currentUser?.uid ?: "")
+                val peerName = active.peerName(authRepository.getCurrentUser()?.uid ?: "")
                 cleanupActiveCallMediaSession()
                 appNotificationManager.cancelCallNotification(callId)
                 _activeCall.value = null
