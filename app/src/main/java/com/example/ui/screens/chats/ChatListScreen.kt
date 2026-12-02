@@ -198,9 +198,17 @@ fun ChatListScreen(
     onStartVoiceCallWithUser: ((UserProfile) -> Unit)? = null,
     onStartVideoCallWithUser: ((UserProfile) -> Unit)? = null,
     onDeleteCallLog: ((String) -> Unit)? = null,
+    requestedNavTab: MainNavTab? = null,
+    onNavTabConsumed: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedNavTab by remember { mutableStateOf(MainNavTab.CHATS) }
+    androidx.compose.runtime.LaunchedEffect(requestedNavTab) {
+        if (requestedNavTab != null) {
+            selectedNavTab = requestedNavTab
+            onNavTabConsumed()
+        }
+    }
     var updatesSubTab by remember { mutableIntStateOf(0) } // 0: Status, 1: Channels
     var isSearchActive by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -471,10 +479,35 @@ fun ChatListScreen(
                     modifier = Modifier.testTag("tab_communities")
                 )
 
+                val incomingFriendRequestsCount = remember(friendRequests, currentUserId) {
+                    friendRequests.count { it.status == "pending" && it.toUserId == currentUserId }
+                }
+
                 NavigationBarItem(
                     selected = selectedNavTab == MainNavTab.CONTACTS,
                     onClick = { selectedNavTab = MainNavTab.CONTACTS },
-                    icon = { Icon(imageVector = Icons.Default.People, contentDescription = stringResource(R.string.contacts_tab_label)) },
+                    icon = {
+                        BadgedBox(
+                            badge = {
+                                if (incomingFriendRequestsCount > 0) {
+                                    Badge(
+                                        containerColor = SatElectricBlue,
+                                        contentColor = Color.White
+                                    ) {
+                                        Text(
+                                            if (incomingFriendRequestsCount > 99) "99+"
+                                            else incomingFriendRequestsCount.toString()
+                                        )
+                                    }
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.People,
+                                contentDescription = stringResource(R.string.contacts_tab_label)
+                            )
+                        }
+                    },
                     label = {
                         Text(
                             text = stringResource(R.string.contacts_tab_label),

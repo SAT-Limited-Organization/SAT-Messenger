@@ -61,4 +61,8 @@
     <string name="calls_history_title">Call History</string>
     <string name="notification_channel_calls_name">Incoming &amp; Active Calls</string>
     <string name="notification_channel_calls_desc">Real-time voice and video call alerts</string>
+    <string name="notification_channel_social_name">Friend Requests</string>
+    <string name="notification_channel_social_desc">Incoming friend requests and connection approvals</string>
+    <string name="friend_request_notification_title">New Friend Request</string>
+    <string name="friend_request_notification_body">%1$s wants to connect on SAT Messenger</string>
 </resources>

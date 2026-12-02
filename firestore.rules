@@ -403,7 +403,7 @@ service cloud.firestore {
     match /chats/{chatId} {
       allow get: if isSignedIn() &&
                     isValidId(chatId) &&
-                    request.auth.uid in resource.data.memberIds;
+                    (resource == null || request.auth.uid in resource.data.memberIds);
 
       allow list: if isSignedIn() &&
                      request.auth.uid in resource.data.memberIds;
@@ -477,7 +477,7 @@ service cloud.firestore {
     match /chatRooms/{roomId} {
       allow get: if isSignedIn() &&
                     isValidId(roomId) &&
-                    request.auth.uid in resource.data.memberIds;
+                    (resource == null || request.auth.uid in resource.data.memberIds);
 
       allow list: if isSignedIn() &&
                      request.auth.uid in resource.data.memberIds;
@@ -725,7 +725,7 @@ service cloud.firestore {
     match /friendRequests/{requestId} {
       allow get: if isSignedIn() &&
                     isValidId(requestId) &&
-                    request.auth.uid in resource.data.participantIds;
+                    (resource == null || request.auth.uid in resource.data.participantIds);
 
       allow list: if isSignedIn() &&
                      request.auth.uid in resource.data.participantIds;

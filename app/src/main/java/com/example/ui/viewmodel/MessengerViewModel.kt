@@ -47,6 +47,8 @@ import com.example.data.repository.UserRepository
 import com.example.data.service.ContactDiscoveryService
 import com.example.data.service.FindFriendsDirectoryState
 import com.example.notifications.AppNotificationManager
+import com.example.notifications.BackgroundNotificationScheduler
+import com.example.notifications.NotificationSyncPrefs
 import com.example.ui.theme.ThemeMode
 import com.example.util.SecondaryUsernameAvailability
 import com.example.util.UsernamePolicy
@@ -311,6 +313,7 @@ class MessengerViewModel(
     private var answerSentCallId: String? = null
     private val chatMessageListeners = mutableMapOf<String, Job>()
     private val localPinOverrides = mutableMapOf<String, Boolean>()
+    private var currentObservedUserId: String? = null
 
     init {
         viewModelScope.launch {
@@ -330,6 +333,10 @@ class MessengerViewModel(
 
     private fun onUserAuthenticated(user: FirebaseUser) {
         val uid = user.uid
+        currentObservedUserId = uid
+        if (_systemNotificationsEnabled.value) {
+            BackgroundNotificationScheduler.schedulePeriodicSync(appContext)
+        }
         val resolvedEmail = user.email?.takeIf { it.isNotBlank() }
             ?: user.providerData.firstNotNullOfOrNull { it.email?.takeIf { e -> e.isNotBlank() } }
             ?: ""
@@ -439,7 +446,9 @@ class MessengerViewModel(
                                 if (isInitialEmission) {
                                     isInitialEmission = false
                                     val toSeed = if (isRecent && latest != null) msgs.dropLast(1) else msgs
-                                    notifiedMessageIds.addAll(toSeed.map { it.id })
+                                    val seedIds = toSeed.map { it.id }
+                                    notifiedMessageIds.addAll(seedIds)
+                                    NotificationSyncPrefs.markMessagesSeeded(appContext, uid, seedIds)
                                 }
 
                                 val shouldNotifyChat = !_isAppInForeground.value || _activeChat.value?.id != chat.id
@@ -451,6 +460,11 @@ class MessengerViewModel(
                                     shouldNotifyChat &&
                                     notifiedMessageIds.add(latest.id)
                                 ) {
+                                    val isNewSystemAlert = NotificationSyncPrefs.markMessageNotifiedIfNew(
+                                        appContext,
+                                        uid,
+                                        latest.id
+                                    )
                                     val preview = when (latest.type) {
                                         "image" -> if (latest.text.isNotBlank()) "📷 ${latest.text}" else "📷 Photo"
                                         "video" -> if (latest.text.isNotBlank()) "🎥 ${latest.text}" else "🎥 Video clip"
@@ -466,7 +480,7 @@ class MessengerViewModel(
                                         _inAppNotification.value = Triple(chat.id, resolvedSender, preview)
                                     }
 
-                                    if (_systemNotificationsEnabled.value) {
+                                    if (_systemNotificationsEnabled.value && isNewSystemAlert) {
                                         val chatTitle = chat.getDisplayNameOrUsername(
                                             currentUserId = uid,
                                             directoryUsers = _directoryUsers.value
@@ -526,11 +540,53 @@ class MessengerViewModel(
             }
         }
 
-        // Observe friend requests (incoming, outgoing, accepted)
+        // Observe friend requests (incoming, outgoing, accepted) and notify on new incoming requests
         friendRequestsJob?.cancel()
         friendRequestsJob = viewModelScope.launch {
+            var isInitialReqEmission = true
             userRepository.observeFriendRequests(uid).collectLatest { requests ->
                 _friendRequests.value = requests
+                val incomingPending = requests.filter { req ->
+                    req.status == "pending" && req.toUserId == uid
+                }
+                val nowMs = System.currentTimeMillis()
+                if (isInitialReqEmission) {
+                    isInitialReqEmission = false
+                    if (!NotificationSyncPrefs.isFriendRequestsSeeded(appContext, uid)) {
+                        val staleKeys = incomingPending.mapNotNull { req ->
+                            val reqTs = req.updatedAt?.toDate()?.time ?: req.createdAt?.toDate()?.time ?: 0L
+                            val isVeryRecent = reqTs == 0L || (nowMs - reqTs) < 60_000L
+                            if (!isVeryRecent) {
+                                val resolvedId = req.id.ifBlank { FriendRequest.pairId(req.fromUserId, req.toUserId) }
+                                "$resolvedId:$reqTs"
+                            } else {
+                                null
+                            }
+                        }
+                        NotificationSyncPrefs.markFriendRequestsSeeded(appContext, uid, staleKeys)
+                    }
+                }
+                for (req in incomingPending) {
+                    val resolvedId = req.id.ifBlank { FriendRequest.pairId(req.fromUserId, req.toUserId) }
+                    val reqTs = req.updatedAt?.toDate()?.time ?: req.createdAt?.toDate()?.time ?: 0L
+                    val dedupKey = "$resolvedId:$reqTs"
+                    if (NotificationSyncPrefs.markFriendRequestNotifiedIfNew(appContext, uid, dedupKey)) {
+                        val senderName = req.fromUserName.ifBlank {
+                            _directoryUsers.value.firstOrNull { it.userId == req.fromUserId }?.username
+                                ?: "SAT Member"
+                        }
+                        if (_systemNotificationsEnabled.value) {
+                            appNotificationManager.showFriendRequestNotification(
+                                requestId = resolvedId,
+                                fromUserId = req.fromUserId,
+                                fromUserName = senderName
+                            )
+                        }
+                        if (_isAppInForeground.value) {
+                            _toastMessage.value = "New friend request from $senderName"
+                        }
+                    }
+                }
             }
         }
 
@@ -621,6 +677,9 @@ class MessengerViewModel(
         pendingCallAction = null
         contactDiscoveryService.stopObservingContacts()
         contactDiscoveryService.clear()
+        BackgroundNotificationScheduler.cancelAll(appContext)
+        currentObservedUserId?.let { NotificationSyncPrefs.clearUser(appContext, it) }
+        currentObservedUserId = null
         appNotificationManager.cancelAll()
         _unreadCounts.value = emptyMap()
         _totalUnreadCount.value = 0
@@ -1010,6 +1069,12 @@ class MessengerViewModel(
             }
             if (inForeground) {
                 refreshDirectoryUsers(silent = true)
+                if (_systemNotificationsEnabled.value) {
+                    BackgroundNotificationScheduler.schedulePeriodicSync(appContext)
+                }
+            } else if (_systemNotificationsEnabled.value) {
+                BackgroundNotificationScheduler.schedulePeriodicSync(appContext)
+                BackgroundNotificationScheduler.scheduleBackgroundFollowUp(appContext, delaySeconds = 15L)
             }
         }
     }
@@ -1085,7 +1150,10 @@ class MessengerViewModel(
         _systemNotificationsEnabled.value = enabled
         notificationPrefs.edit().putBoolean(KEY_SYSTEM_NOTIFICATIONS_ENABLED, enabled).apply()
         if (!enabled) {
+            BackgroundNotificationScheduler.cancelAll(appContext)
             appNotificationManager.cancelAll()
+        } else if (authState.value is AuthUiState.Authenticated) {
+            BackgroundNotificationScheduler.schedulePeriodicSync(appContext)
         }
         _toastMessage.value = if (enabled) {
             "System notifications enabled."
@@ -2478,7 +2546,10 @@ class MessengerViewModel(
             _incomingCall.value = ringingIncoming
             if (previousId != ringingIncoming.id) {
                 callMediaController.startIncomingRingtone()
-                if (lastNotifiedIncomingCallId != ringingIncoming.id && _systemNotificationsEnabled.value) {
+                if (lastNotifiedIncomingCallId != ringingIncoming.id &&
+                    _systemNotificationsEnabled.value &&
+                    NotificationSyncPrefs.markCallNotifiedIfNew(appContext, uid, ringingIncoming.id)
+                ) {
                     lastNotifiedIncomingCallId = ringingIncoming.id
                     appNotificationManager.showIncomingCallNotification(
                         callId = ringingIncoming.id,
@@ -2512,6 +2583,10 @@ class MessengerViewModel(
     }
 
     override fun onCleared() {
+        if (authState.value is AuthUiState.Authenticated && _systemNotificationsEnabled.value) {
+            BackgroundNotificationScheduler.schedulePeriodicSync(appContext)
+            BackgroundNotificationScheduler.scheduleBackgroundFollowUp(appContext, delaySeconds = 15L)
+        }
         callMediaController.release()
         contactDiscoveryService.stopObservingContacts()
         super.onCleared()

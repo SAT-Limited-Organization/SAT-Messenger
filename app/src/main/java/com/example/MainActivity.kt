@@ -74,6 +74,7 @@ import com.example.ui.screens.calls.ActiveCallScreen
 import com.example.ui.screens.calls.IncomingCallOverlay
 import com.example.ui.screens.chat.ChatScreen
 import com.example.ui.screens.chats.ChatListScreen
+import com.example.ui.screens.chats.MainNavTab
 import com.example.ui.screens.channels.ChannelFeedDialog
 import com.example.ui.screens.contacts.FindFriendsScreen
 import com.example.ui.screens.conversation.ConversationScreen
@@ -97,6 +98,7 @@ import com.example.util.configureAppCheck
 class MainActivity : ComponentActivity() {
 
     private val pendingNotificationChatId = MutableStateFlow<String?>(null)
+    private val pendingNotificationNavTab = MutableStateFlow<MainNavTab?>(null)
     private val pendingDeepLinkUri = MutableStateFlow<String?>(null)
     private val pendingCallIntent = MutableStateFlow<Pair<String, String?>?>(null)
 
@@ -105,6 +107,9 @@ class MainActivity : ComponentActivity() {
         configureAppCheck(this, intent)
         enableEdgeToEdge()
         pendingNotificationChatId.value = intent?.getStringExtra(AppNotificationManager.EXTRA_CHAT_ID)
+        if (intent?.getStringExtra(AppNotificationManager.EXTRA_NAV_TAB) == AppNotificationManager.NAV_TAB_CONTACTS) {
+            pendingNotificationNavTab.value = MainNavTab.CONTACTS
+        }
         pendingDeepLinkUri.value = intent?.data?.toString()
         intent?.getStringExtra(AppNotificationManager.EXTRA_CALL_ID)?.takeIf { it.isNotBlank() }?.let { callId ->
             pendingCallIntent.value = callId to intent.getStringExtra(AppNotificationManager.EXTRA_CALL_ACTION)
@@ -159,6 +164,7 @@ class MainActivity : ComponentActivity() {
                 val toastMessage by viewModel.toastMessage.collectAsState()
                 val systemNotificationsEnabled by viewModel.systemNotificationsEnabled.collectAsState()
                 val intentChatId by pendingNotificationChatId.collectAsState()
+                val intentNavTab by pendingNotificationNavTab.collectAsState()
                 val intentDeepLink by pendingDeepLinkUri.collectAsState()
                 val activeInviteDialogLink by viewModel.activeInviteDialogLink.collectAsState()
                 val showJoinInviteDialog by viewModel.showJoinInviteDialog.collectAsState()
@@ -753,7 +759,9 @@ class MainActivity : ComponentActivity() {
                                         },
                                         onDeleteCallLog = { callId ->
                                             viewModel.deleteCallLog(callId)
-                                        }
+                                        },
+                                        requestedNavTab = intentNavTab,
+                                        onNavTabConsumed = { pendingNotificationNavTab.value = null }
                                     )
                                 }
 
@@ -1240,6 +1248,9 @@ class MainActivity : ComponentActivity() {
         val chatId = intent.getStringExtra(AppNotificationManager.EXTRA_CHAT_ID)
         if (!chatId.isNullOrBlank()) {
             pendingNotificationChatId.value = chatId
+        }
+        if (intent.getStringExtra(AppNotificationManager.EXTRA_NAV_TAB) == AppNotificationManager.NAV_TAB_CONTACTS) {
+            pendingNotificationNavTab.value = MainNavTab.CONTACTS
         }
         val callId = intent.getStringExtra(AppNotificationManager.EXTRA_CALL_ID)
         if (!callId.isNullOrBlank()) {

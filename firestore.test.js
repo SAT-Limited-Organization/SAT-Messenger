@@ -4,6 +4,7 @@ const {
   assertSucceeds,
 } = require("@firebase/rules-unit-testing");
 const { test, before, after, beforeEach } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 
 let testEnv;
@@ -669,6 +670,10 @@ test("Friend requests: sender creates pending, recipient accepts, third party de
   const pairId = [ALICE_UID, BOB_UID].sort().join("_");
   const pastDate = new Date(Date.now() - 1000);
 
+  // Checking non-existent friend request doc before sending must succeed (exists === false)
+  const preCheckSnap = await assertSucceeds(aliceDb.collection("friendRequests").doc(pairId).get());
+  assert.equal(preCheckSnap.exists, false);
+
   // Sender cannot create an already accepted friend request
   await assertFails(
     aliceDb.collection("friendRequests").doc(pairId).set({
@@ -716,7 +721,19 @@ test("Friend requests: sender creates pending, recipient accepts, third party de
     })
   );
 
-  // Bob (recipient) accepts the friend request
+  // Bob (recipient) declines first, Alice re-sends pending, then Bob accepts
+  await assertSucceeds(
+    bobDb.collection("friendRequests").doc(pairId).update({
+      status: "declined",
+      updatedAt: new Date(),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("friendRequests").doc(pairId).update({
+      status: "pending",
+      updatedAt: new Date(),
+    })
+  );
   await assertSucceeds(
     bobDb.collection("friendRequests").doc(pairId).update({
       status: "accepted",

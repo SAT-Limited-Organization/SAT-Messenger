@@ -775,12 +775,15 @@ class UserRepository(
         val path = "friendRequests/$pairId"
         val docRef = db.collection("friendRequests").document(pairId)
         return try {
-            val existing = docRef.get().await()
-            if (existing.exists()) {
+            val existing = runCatching { docRef.get().await() }.getOrNull()
+            if (existing != null && existing.exists()) {
                 val existingReq = existing.toObject(FriendRequest::class.java)
                 if (existingReq != null) {
                     when (existingReq.status) {
-                        "accepted" -> return Result.success("already_friends")
+                        "accepted" -> {
+                            runCatching { setContactRelationship(targetUser.userId, "friend") }
+                            return Result.success("already_friends")
+                        }
                         "pending" -> {
                             // If target already sent us a pending request, accept it immediately!
                             if (existingReq.toUserId == uid) {
@@ -796,7 +799,7 @@ class UserRepository(
                             return Result.success("pending")
                         }
                         "declined" -> {
-                            // Allow re-request by recreating or resetting when sender
+                            // Allow re-request by resetting status when original sender, or recreating otherwise
                             if (existingReq.fromUserId == uid) {
                                 docRef.update(
                                     mapOf(
@@ -813,21 +816,23 @@ class UserRepository(
                 }
             }
 
+            val senderName = currentProfile.username.ifBlank { "SAT Member" }.take(100)
+            val receiverName = targetUser.username.ifBlank { "User" }.take(100)
             val payload = mutableMapOf<String, Any>(
                 "id" to pairId,
                 "fromUserId" to uid,
-                "fromUserName" to currentProfile.username.take(100),
+                "fromUserName" to senderName,
                 "toUserId" to targetUser.userId,
-                "toUserName" to targetUser.username.take(100),
+                "toUserName" to receiverName,
                 "participantIds" to listOf(uid, targetUser.userId),
                 "status" to "pending",
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            currentProfile.avatarUrl?.takeIf { it.isNotBlank() }?.let {
+            currentProfile.avatarUrl?.takeIf { it.isNotBlank() && it.length <= 500_000 }?.let {
                 payload["fromUserAvatarUrl"] = it
             }
-            targetUser.avatarUrl?.takeIf { it.isNotBlank() }?.let {
+            targetUser.avatarUrl?.takeIf { it.isNotBlank() && it.length <= 500_000 }?.let {
                 payload["toUserAvatarUrl"] = it
             }
             docRef.set(payload).await()
@@ -842,10 +847,13 @@ class UserRepository(
 
     suspend fun respondToFriendRequest(request: FriendRequest, accept: Boolean): Result<Unit> {
         val uid = requireUserId()
-        val path = "friendRequests/${request.id}"
+        val requestId = request.id.ifBlank {
+            FriendRequest.pairId(request.fromUserId, request.toUserId)
+        }
+        val path = "friendRequests/$requestId"
         return try {
             val nextStatus = if (accept) "accepted" else "declined"
-            db.collection("friendRequests").document(request.id)
+            db.collection("friendRequests").document(requestId)
                 .update(
                     mapOf(
                         "status" to nextStatus,
@@ -869,12 +877,15 @@ class UserRepository(
 
     suspend fun cancelOrRemoveFriend(targetUserId: String): Result<Unit> {
         val uid = requireUserId()
+        if (targetUserId.isBlank() || targetUserId == uid) {
+            return Result.success(Unit)
+        }
         val pairId = FriendRequest.pairId(uid, targetUserId)
         val path = "friendRequests/$pairId"
         return try {
             val docRef = db.collection("friendRequests").document(pairId)
-            val snap = docRef.get().await()
-            if (snap.exists()) {
+            val snap = runCatching { docRef.get().await() }.getOrNull()
+            if (snap != null && snap.exists()) {
                 docRef.delete().await()
             }
             try {

@@ -1,11 +1,19 @@
 package com.example.data.repository
 
+import android.Manifest
+import android.app.Application
+import android.app.NotificationManager
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.base.FirestoreEmulatorTestBase
 import com.example.data.model.AvailabilityStatus
+import com.example.data.model.FriendRequest
 import com.example.data.model.UserProfile
+import com.example.notifications.AppNotificationManager
+import com.example.notifications.BackgroundNotificationWorker
+import com.example.notifications.NotificationSyncPrefs
 import com.google.firebase.firestore.FirebaseFirestoreException
+import org.robolectric.Shadows.shadowOf
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -735,6 +743,176 @@ class SatMessengerRepositoryRuleTest : FirestoreEmulatorTestBase() {
                 bobRepo.checkSecondaryUsernameAvailability(handleTwo).getOrThrow()
             }
             assertTrue("Expected handleTwo to be available after Alice cleared it", handleTwoReleased)
+        }
+    }
+
+    @Test
+    fun friendRequests_sendDeclineRerequestAcceptAndRemove_succeeds() {
+        runBlocking {
+            val aliceUid = signInTestUser(ALICE_EMAIL)
+            val aliceProfile = UserProfile(
+                userId = aliceUid,
+                displayName = "Alice Sender",
+                email = ALICE_EMAIL
+            )
+            val bobUid = signInTestUser(BOB_EMAIL)
+            val bobProfile = UserProfile(
+                userId = bobUid,
+                displayName = "Bob Recipient",
+                email = BOB_EMAIL
+            )
+
+            // 1. Alice sends a fresh friend request to Bob (tests pre-create docRef.get + set)
+            signInTestUser(ALICE_EMAIL)
+            val aliceRepo = UserRepository(firestore)
+            aliceRepo.ensureProfileSynced(aliceProfile).getOrThrow()
+            aliceRepo.cancelOrRemoveFriend(bobUid)
+
+            val sendRes = withTimeout(DEFAULT_TIMEOUT_MS) {
+                aliceRepo.sendFriendRequest(targetUser = bobProfile, currentProfile = aliceProfile)
+            }
+            assertTrue("Expected initial sendFriendRequest to succeed: ${sendRes.exceptionOrNull()}", sendRes.isSuccess)
+            assertEquals("pending", sendRes.getOrNull())
+
+            // 2. Bob sees incoming pending request and declines it
+            signInTestUser(BOB_EMAIL)
+            val bobRepo = UserRepository(firestore)
+            bobRepo.ensureProfileSynced(bobProfile).getOrThrow()
+            val bobRequestsAfterSend = withTimeout(FLOW_TIMEOUT_MS) {
+                bobRepo.observeFriendRequests(bobUid).first { list ->
+                    list.any { it.fromUserId == aliceUid && it.toUserId == bobUid && it.status == "pending" }
+                }
+            }
+            val pendingReq = bobRequestsAfterSend.first { it.fromUserId == aliceUid && it.toUserId == bobUid }
+            val declineRes = withTimeout(DEFAULT_TIMEOUT_MS) {
+                bobRepo.respondToFriendRequest(pendingReq, accept = false)
+            }
+            assertTrue("Expected decline respondToFriendRequest to succeed", declineRes.isSuccess)
+
+            // 3. Alice re-sends after decline -> status resets to pending
+            signInTestUser(ALICE_EMAIL)
+            val resendRes = withTimeout(DEFAULT_TIMEOUT_MS) {
+                aliceRepo.sendFriendRequest(targetUser = bobProfile, currentProfile = aliceProfile)
+            }
+            assertTrue("Expected re-send after decline to succeed", resendRes.isSuccess)
+            assertEquals("pending", resendRes.getOrNull())
+
+            // 4. Bob accepts the re-sent request -> both friendRequest and savedContacts reflect friendship
+            signInTestUser(BOB_EMAIL)
+            val bobRequestsAfterResend = withTimeout(FLOW_TIMEOUT_MS) {
+                bobRepo.observeFriendRequests(bobUid).first { list ->
+                    list.any { it.fromUserId == aliceUid && it.toUserId == bobUid && it.status == "pending" }
+                }
+            }
+            val pendingResend = bobRequestsAfterResend.first { it.fromUserId == aliceUid && it.toUserId == bobUid }
+            val acceptRes = withTimeout(DEFAULT_TIMEOUT_MS) {
+                bobRepo.respondToFriendRequest(pendingResend, accept = true)
+            }
+            assertTrue("Expected accept respondToFriendRequest to succeed", acceptRes.isSuccess)
+
+            val savedByBob = withTimeout(FLOW_TIMEOUT_MS) {
+                bobRepo.observeSavedContacts(bobUid).first { contacts ->
+                    contacts.any { it.contactUserId == aliceUid && it.relationship == "friend" }
+                }
+            }
+            assertTrue(savedByBob.any { it.contactUserId == aliceUid && it.relationship == "friend" })
+
+            // 5. Alice removes friend cleanly
+            signInTestUser(ALICE_EMAIL)
+            val removeRes = withTimeout(DEFAULT_TIMEOUT_MS) {
+                aliceRepo.cancelOrRemoveFriend(bobUid)
+            }
+            assertTrue("Expected cancelOrRemoveFriend to succeed", removeRes.isSuccess)
+
+            // 6. Reverse direction: Bob sends a fresh request to Alice and Alice auto-accepts via mutual sendFriendRequest
+            signInTestUser(BOB_EMAIL)
+            val reverseSend = withTimeout(DEFAULT_TIMEOUT_MS) {
+                bobRepo.sendFriendRequest(targetUser = aliceProfile, currentProfile = bobProfile)
+            }
+            assertTrue("Expected Bob -> Alice friend request to succeed", reverseSend.isSuccess)
+            assertEquals("pending", reverseSend.getOrNull())
+
+            signInTestUser(ALICE_EMAIL)
+            val mutualSend = withTimeout(DEFAULT_TIMEOUT_MS) {
+                aliceRepo.sendFriendRequest(targetUser = bobProfile, currentProfile = aliceProfile)
+            }
+            assertTrue("Expected mutual send to auto-accept", mutualSend.isSuccess)
+            assertEquals("accepted", mutualSend.getOrNull())
+
+            // Cleanup
+            aliceRepo.cancelOrRemoveFriend(bobUid)
+        }
+    }
+
+    @Test
+    fun backgroundNotificationWorker_syncAndNotify_whenAppClosed_postsMessageAndFriendRequestOnce() {
+        runBlocking {
+            val appCtx = ApplicationProvider.getApplicationContext<Application>()
+            shadowOf(appCtx).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+            val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.cancelAll()
+
+            val bobUid = signInTestUser(BOB_EMAIL)
+            val bobProfile = UserProfile(userId = bobUid, displayName = "Bob Offline", email = BOB_EMAIL)
+            UserRepository(firestore).ensureProfileSynced(bobProfile).getOrThrow()
+            NotificationSyncPrefs.clearUser(appCtx, bobUid)
+
+            val aliceUid = signInTestUser(ALICE_EMAIL)
+            val aliceProfile = UserProfile(userId = aliceUid, displayName = "Alice Sender", email = ALICE_EMAIL)
+            val aliceUserRepo = UserRepository(firestore)
+            aliceUserRepo.ensureProfileSynced(aliceProfile).getOrThrow()
+            aliceUserRepo.cancelOrRemoveFriend(bobUid)
+
+            val aliceChatRepo = ChatRepository(firestore)
+            val chatId = withTimeout(DEFAULT_TIMEOUT_MS) {
+                aliceChatRepo.getOrCreateDirectChat(bobUid, "Bob Offline", "Alice Sender").getOrThrow()
+            }
+            withTimeout(DEFAULT_TIMEOUT_MS) {
+                aliceChatRepo.sendMessage(
+                    chatId = chatId,
+                    senderName = "Alice Sender",
+                    text = "Background delivery test message"
+                ).getOrThrow()
+            }
+            withTimeout(DEFAULT_TIMEOUT_MS) {
+                aliceUserRepo.sendFriendRequest(bobProfile, aliceProfile).getOrThrow()
+            }
+
+            // Simulate closed app: sign in session restored, no ViewModel/Activity running;
+            // BackgroundNotificationWorker.syncAndNotify queries Firestore and posts system notifications.
+            signInTestUser(BOB_EMAIL)
+            val appNotificationManager = AppNotificationManager(appCtx)
+            val ok = withTimeout(DEFAULT_TIMEOUT_MS) {
+                BackgroundNotificationWorker.syncAndNotify(
+                    context = appCtx,
+                    db = firestore,
+                    uid = bobUid,
+                    notificationManager = appNotificationManager
+                )
+            }
+            assertTrue(ok)
+
+            val postedFirstRun = shadowOf(nm).allNotifications
+            assertTrue(
+                "Expected both message and friend request notifications to be posted while app closed, found ${postedFirstRun.size}",
+                postedFirstRun.size >= 2
+            )
+
+            // Re-running worker must not double-post already-notified items
+            val countBeforeSecondRun = postedFirstRun.size
+            nm.cancelAll()
+            BackgroundNotificationWorker.syncAndNotify(
+                context = appCtx,
+                db = firestore,
+                uid = bobUid,
+                notificationManager = appNotificationManager
+            )
+            assertEquals(
+                "Expected zero duplicate notifications on second background sync",
+                0,
+                shadowOf(nm).allNotifications.size
+            )
+            assertTrue(countBeforeSecondRun >= 2)
         }
     }
 

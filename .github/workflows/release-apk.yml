@@ -1,4 +1,4 @@
-name: Build & Release Android APK
+name: Build & Release SAT Messenger (Android & Windows)
 
 on:
   push:
@@ -14,8 +14,11 @@ permissions:
 
 jobs:
   build-apk:
-    name: Build & Publish SAT Messenger Packages
+    name: Build Android APK & AAB
     runs-on: ubuntu-latest
+    outputs:
+      version_name: ${{ steps.app_meta.outputs.version_name }}
+      version_code: ${{ steps.app_meta.outputs.version_code }}
 
     steps:
       - name: Checkout repository
@@ -115,38 +118,173 @@ jobs:
             echo "has_release=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Stage versioned & stable distribution files + SHA-256 checksums
+      - name: Stage Android distribution files
         run: |
           VERSION="${{ steps.app_meta.outputs.version_name }}"
-          mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/sat-messenger-debug.apk
-          cp app/build/outputs/apk/debug/app-debug.apk "dist/sat-messenger-v${VERSION}-debug.apk"
+          mkdir -p dist-android
+          cp app/build/outputs/apk/debug/app-debug.apk dist-android/sat-messenger-debug.apk
+          cp app/build/outputs/apk/debug/app-debug.apk "dist-android/sat-messenger-v${VERSION}-debug.apk"
 
           if [ "${{ steps.release_build.outputs.has_release }}" = "true" ]; then
-            cp app/build/outputs/apk/release/app-release.apk dist/sat-messenger-release.apk
-            cp app/build/outputs/apk/release/app-release.apk "dist/sat-messenger-v${VERSION}-release.apk"
-            cp app/build/outputs/bundle/release/app-release.aab dist/sat-messenger-release.aab
-            cp app/build/outputs/bundle/release/app-release.aab "dist/sat-messenger-v${VERSION}-release.aab"
+            cp app/build/outputs/apk/release/app-release.apk dist-android/sat-messenger-release.apk
+            cp app/build/outputs/apk/release/app-release.apk "dist-android/sat-messenger-v${VERSION}-release.apk"
+            cp app/build/outputs/bundle/release/app-release.aab dist-android/sat-messenger-release.aab
+            cp app/build/outputs/bundle/release/app-release.aab "dist-android/sat-messenger-v${VERSION}-release.aab"
           fi
-
-          (cd dist && shopt -s nullglob && sha256sum *.apk *.aab > SHA256SUMS.txt)
-          cat dist/SHA256SUMS.txt
 
       - name: Clean up temporary release keystore
         if: always()
         run: rm -f my-upload-key.jks
 
-      - name: Upload Build Artifacts
+      - name: Upload Android staging artifact
         uses: actions/upload-artifact@v4
         with:
-          name: sat-messenger-v${{ steps.app_meta.outputs.version_name }}-packages
+          name: sat-messenger-android-staging
+          path: dist-android/*
+          retention-days: 1
+
+  build-windows:
+    name: Build Windows App (.exe)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Read version & ensure google-services.json
+        id: win_meta
+        shell: pwsh
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $gradle = Get-Content "app\build.gradle.kts" -Raw
+          if ($gradle -match 'versionName\s*=\s*"([^"]+)"') {
+            $ver = $Matches[1]
+          } else {
+            $ver = "4.2.07.11.2026.14.5.3"
+          }
+          "version_name=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+          if ($env:GOOGLE_SERVICES_JSON) {
+            $raw = $env:GOOGLE_SERVICES_JSON.Trim()
+            if ($raw.Contains('"project_info"')) {
+              Set-Content -Path "app\google-services.json" -Value $raw -Encoding utf8
+            } else {
+              $bytes = [System.Convert]::FromBase64String(($raw -replace '\s', ''))
+              [System.IO.File]::WriteAllBytes("app\google-services.json", $bytes)
+            }
+          }
+          if (!(Test-Path "app\google-services.json")) {
+            throw "Missing app\google-services.json."
+          }
+
+      - name: Test Windows desktop modules
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -c "import tkinter; print('tkinter available')"
+          python -m unittest discover -s windows_app\tests -v
+
+      - name: Build Windows EXE with PyInstaller
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install --upgrade pip
+          pip install pyinstaller pillow certifi
+
+          $pyiArgs = @(
+            "--noconfirm",
+            "--clean",
+            "--onefile",
+            "--windowed",
+            "--name", "SAT-Messenger",
+            "--add-data", "app\google-services.json;app",
+            "--add-data", "firebase.json;.",
+            "--add-data", "app\build.gradle.kts;app",
+            "--collect-data", "certifi",
+            "--hidden-import", "tkinter",
+            "--hidden-import", "tkinter.messagebox"
+          )
+
+          $iconPng = "app\src\main\res\mipmap-xxxhdpi\ic_launcher.png"
+          if (Test-Path $iconPng) {
+            $pyiArgs += @("--add-data", "$iconPng;app\src\main\res\mipmap-xxxhdpi")
+            python -c "from PIL import Image; Image.open(r'$iconPng').save('sat-messenger.ico', format='ICO', sizes=[(256,256),(128,128),(64,64),(48,48),(32,32),(16,16)])"
+            if (Test-Path "sat-messenger.ico") {
+              $pyiArgs += @("--icon", "sat-messenger.ico")
+            }
+          }
+
+          $pyiArgs += "launch_sat.py"
+          pyinstaller @pyiArgs
+
+      - name: Verify Windows EXE synchronously & stage files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exePath = "dist\SAT-Messenger.exe"
+          if (!(Test-Path $exePath)) { throw "PyInstaller did not produce $exePath" }
+
+          $proc = Start-Process -FilePath $exePath -ArgumentList "--smoke-test", "smoke.json" -Wait -PassThru
+          if ($proc.ExitCode -ne 0) {
+            throw "Windows EXE smoke test failed with exit code $($proc.ExitCode)"
+          }
+          Remove-Item "smoke.json" -Force -ErrorAction SilentlyContinue
+
+          New-Item -ItemType Directory -Force -Path "dist-windows" | Out-Null
+          Copy-Item $exePath -Destination "dist-windows\sat-messenger-windows.exe" -Force
+          $version = "${{ steps.win_meta.outputs.version_name }}"
+          if ($version) {
+            Copy-Item $exePath -Destination "dist-windows\sat-messenger-v$version-windows.exe" -Force
+          }
+
+      - name: Upload Windows staging artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sat-messenger-windows-staging
+          path: dist-windows/*
+          retention-days: 1
+
+  publish-release:
+    name: Publish Android & Windows Release Packages
+    needs: [build-apk, build-windows]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download Android packages
+        uses: actions/download-artifact@v4
+        with:
+          name: sat-messenger-android-staging
+          path: dist
+
+      - name: Download Windows packages
+        uses: actions/download-artifact@v4
+        with:
+          name: sat-messenger-windows-staging
+          path: dist
+
+      - name: Generate unified SHA-256 checksums
+        run: |
+          (cd dist && shopt -s nullglob && sha256sum *.apk *.aab *.exe > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
+      - name: Upload Combined Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sat-messenger-v${{ needs.build-apk.outputs.version_name }}-packages
           path: dist/*
 
-      - name: Publish GitHub Release with Downloadable Packages
+      - name: Publish GitHub Release with Android & Windows Packages
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v{0}', steps.app_meta.outputs.version_name) }}
-          name: SAT Messenger v${{ steps.app_meta.outputs.version_name }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v{0}', needs.build-apk.outputs.version_name) }}
+          name: SAT Messenger v${{ needs.build-apk.outputs.version_name }}
           generate_release_notes: true
           make_latest: true
           files: |

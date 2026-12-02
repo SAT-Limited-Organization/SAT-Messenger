@@ -1,4 +1,4 @@
-name: Build SAT Messenger Windows Launcher
+name: Build SAT Messenger Windows App
 
 on:
   workflow_dispatch:
@@ -10,137 +10,61 @@ on:
       - "v*"
 
 jobs:
-  build-apk:
-    name: Build Android APK Payload
-    runs-on: ubuntu-latest
-    outputs:
-      version_name: ${{ steps.app_meta.outputs.version_name }}
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Read app version metadata
-        id: app_meta
-        run: |
-          VERSION_NAME=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
-          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
-          echo "Detected SAT Messenger v${VERSION_NAME}"
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
-        with:
-          packages: platform-tools
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "9.3.1"
-
-      - name: Prepare Firebase google-services.json
-        env:
-          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
-        run: |
-          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '\r' > /tmp/gs_raw
-            if grep -q '"project_info"' /tmp/gs_raw; then
-              cp /tmp/gs_raw app/google-services.json
-            else
-              base64 -d /tmp/gs_raw > app/google-services.json
-            fi
-            rm -f /tmp/gs_raw
-          fi
-          if [ ! -f app/google-services.json ]; then
-            echo "::error::Missing app/google-services.json."
-            exit 1
-          fi
-
-      - name: Prepare debug signing keystore
-        env:
-          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
-        run: bash scripts/ensure-debug-keystore.sh
-
-      - name: Build SAT Messenger APK
-        env:
-          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          STORE_PASSWORD="${STORE_PASSWORD//$'\r'/}"
-          STORE_PASSWORD="${STORE_PASSWORD//$'\n'/}"
-          KEY_PASSWORD="${KEY_PASSWORD//$'\r'/}"
-          KEY_PASSWORD="${KEY_PASSWORD//$'\n'/}"
-          export STORE_PASSWORD KEY_PASSWORD
-          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n\t ' | base64 -d > my-upload-key.jks
-            chmod 600 my-upload-key.jks
-            export KEYSTORE_PATH="${PWD}/my-upload-key.jks"
-            gradle :app:assembleRelease
-            cp app/build/outputs/apk/release/app-release.apk SAT-Messenger.apk
-          else
-            gradle :app:assembleDebug
-            cp app/build/outputs/apk/debug/app-debug.apk SAT-Messenger.apk
-          fi
-          ls -lh SAT-Messenger.apk
-
-      - name: Clean up temporary release keystore
-        if: always()
-        run: rm -f my-upload-key.jks
-
-      - name: Upload APK for Windows packaging
-        uses: actions/upload-artifact@v4
-        with:
-          name: sat-messenger-apk-staging
-          path: SAT-Messenger.apk
-          retention-days: 1
-
   build-windows-exe:
-    name: Build Windows Launcher EXE
-    needs: build-apk
+    name: Build Standalone Windows App (.exe)
     runs-on: windows-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download built SAT-Messenger.apk
-        uses: actions/download-artifact@v4
-        with:
-          name: sat-messenger-apk-staging
-          path: .
-
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
-      - name: Download Android Platform Tools (ADB for Windows)
+      - name: Read app version metadata & ensure google-services.json
+        id: meta
+        shell: pwsh
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $gradle = Get-Content "app\build.gradle.kts" -Raw
+          if ($gradle -match 'versionName\s*=\s*"([^"]+)"') {
+            $ver = $Matches[1]
+          } else {
+            $ver = "4.2.07.11.2026.14.5.3"
+          }
+          "version_name=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+          if ($env:GOOGLE_SERVICES_JSON) {
+            $raw = $env:GOOGLE_SERVICES_JSON.Trim()
+            if ($raw.Contains('"project_info"')) {
+              Set-Content -Path "app\google-services.json" -Value $raw -Encoding utf8
+            } else {
+              $bytes = [System.Convert]::FromBase64String(($raw -replace '\s', ''))
+              [System.IO.File]::WriteAllBytes("app\google-services.json", $bytes)
+            }
+          }
+          if (!(Test-Path "app\google-services.json")) {
+            throw "Missing app\google-services.json."
+          }
+
+      - name: Test Windows desktop modules
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $ProgressPreference = 'SilentlyContinue'
-          Invoke-WebRequest -Uri "https://dl.google.com/android/repository/platform-tools-latest-windows.zip" -OutFile "pt.zip"
-          Expand-Archive -Path "pt.zip" -DestinationPath "." -Force
-          Copy-Item "platform-tools\adb.exe" -Destination "." -Force
-          Copy-Item "platform-tools\AdbWinApi.dll" -Destination "." -Force
-          Copy-Item "platform-tools\AdbWinUsbApi.dll" -Destination "." -Force
-          foreach ($f in @("SAT-Messenger.apk", "adb.exe", "AdbWinApi.dll", "AdbWinUsbApi.dll")) {
-            if (!(Test-Path $f)) { throw "Required packaging file missing: $f" }
-          }
+          python -c "import tkinter; print('tkinter available')"
+          python -m py_compile launch_sat.py windows_app\__init__.py windows_app\config.py windows_app\firestore_codec.py windows_app\settings_store.py windows_app\auth_bridge.py windows_app\firebase_client.py windows_app\theme.py windows_app\ui.py
+          python -m unittest discover -s windows_app\tests -v
 
-      - name: Build EXE with PyInstaller
+      - name: Build Windows EXE with PyInstaller
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           python -m pip install --upgrade pip
-          pip install pyinstaller pillow
-          python -m py_compile launch_sat.py
+          pip install pyinstaller pillow certifi
 
           $pyiArgs = @(
             "--noconfirm",
@@ -148,14 +72,17 @@ jobs:
             "--onefile",
             "--windowed",
             "--name", "SAT-Messenger",
-            "--add-data", "SAT-Messenger.apk;.",
-            "--add-binary", "adb.exe;.",
-            "--add-binary", "AdbWinApi.dll;.",
-            "--add-binary", "AdbWinUsbApi.dll;."
+            "--add-data", "app\google-services.json;app",
+            "--add-data", "firebase.json;.",
+            "--add-data", "app\build.gradle.kts;app",
+            "--collect-data", "certifi",
+            "--hidden-import", "tkinter",
+            "--hidden-import", "tkinter.messagebox"
           )
 
           $iconPng = "app\src\main\res\mipmap-xxxhdpi\ic_launcher.png"
           if (Test-Path $iconPng) {
+            $pyiArgs += @("--add-data", "$iconPng;app\src\main\res\mipmap-xxxhdpi")
             python -c "from PIL import Image; Image.open(r'$iconPng').save('sat-messenger.ico', format='ICO', sizes=[(256,256),(128,128),(64,64),(48,48),(32,32),(16,16)])"
             if (Test-Path "sat-messenger.ico") {
               $pyiArgs += @("--icon", "sat-messenger.ico")
@@ -165,23 +92,30 @@ jobs:
           $pyiArgs += "launch_sat.py"
           pyinstaller @pyiArgs
 
-      - name: Verify EXE payload & stage release files
+      - name: Verify Windows EXE synchronously & stage artifacts
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $exePath = "dist\SAT-Messenger.exe"
           if (!(Test-Path $exePath)) { throw "PyInstaller did not produce $exePath" }
 
-          .\dist\SAT-Messenger.exe --extract-apk verify_out.apk
-          if (!(Test-Path "verify_out.apk")) { throw "Smoke test failed: bundled APK could not be extracted" }
-          $srcHash = (Get-FileHash "SAT-Messenger.apk" -Algorithm SHA256).Hash
-          $outHash = (Get-FileHash "verify_out.apk" -Algorithm SHA256).Hash
-          Remove-Item "verify_out.apk" -Force
-          if ($srcHash -ne $outHash) { throw "Extracted APK SHA-256 mismatch: $srcHash vs $outHash" }
+          $proc = Start-Process -FilePath $exePath -ArgumentList "--smoke-test", "smoke.json" -Wait -PassThru
+          if ($proc.ExitCode -ne 0) {
+            throw "Windows EXE smoke test failed with exit code $($proc.ExitCode)"
+          }
+          if (!(Test-Path "smoke.json")) {
+            throw "Smoke test did not write smoke.json"
+          }
+          $smoke = Get-Content "smoke.json" -Raw | ConvertFrom-Json
+          if (-not $smoke.has_api_key -or $smoke.project_id -ne "sat-limited") {
+            throw "Unexpected smoke test output: $(Get-Content smoke.json -Raw)"
+          }
+          Remove-Item "smoke.json" -Force
 
-          $version = "${{ needs.build-apk.outputs.version_name }}"
+          Copy-Item $exePath -Destination "dist\sat-messenger-windows.exe" -Force
+          $version = "${{ steps.meta.outputs.version_name }}"
           if ($version) {
-            Copy-Item $exePath -Destination "dist\SAT-Messenger-v$version.exe" -Force
+            Copy-Item $exePath -Destination "dist\sat-messenger-v$version-windows.exe" -Force
           }
 
           Get-ChildItem "dist\*.exe" | ForEach-Object {
@@ -191,7 +125,7 @@ jobs:
 
           Get-Content "dist\SHA256SUMS-windows.txt"
 
-      - name: Upload Windows Launcher Artifact
+      - name: Upload Windows App Artifact
         uses: actions/upload-artifact@v4
         with:
           name: SAT-Messenger-Windows

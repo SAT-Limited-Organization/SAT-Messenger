@@ -62,9 +62,21 @@ class AppNotificationManager(private val context: Context) {
                 setShowBadge(true)
             }
 
+            val socialChannel = NotificationChannel(
+                CHANNEL_SOCIAL_ID,
+                context.getString(R.string.notification_channel_social_name),
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = context.getString(R.string.notification_channel_social_desc)
+                enableLights(true)
+                enableVibration(true)
+                setShowBadge(true)
+            }
+
             manager.createNotificationChannel(messagesChannel)
             manager.createNotificationChannel(updatesChannel)
             manager.createNotificationChannel(callsChannel)
+            manager.createNotificationChannel(socialChannel)
         }
     }
 
@@ -130,6 +142,54 @@ class AppNotificationManager(private val context: Context) {
 
         return try {
             NotificationManagerCompat.from(context).notify(requestCode, notification)
+            true
+        } catch (_: SecurityException) {
+            false
+        }
+    }
+
+    fun showFriendRequestNotification(
+        requestId: String,
+        fromUserId: String,
+        fromUserName: String
+    ): Boolean {
+        if (!hasNotificationPermission()) return false
+        ensureNotificationChannels()
+
+        val safeName = fromUserName.ifBlank {
+            fromUserId.takeIf { it.isNotBlank() }?.let { "User_${it.take(6)}" } ?: "SAT Member"
+        }
+        val title = context.getString(R.string.friend_request_notification_title)
+        val body = context.getString(R.string.friend_request_notification_body, safeName)
+
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_NAV_TAB, NAV_TAB_CONTACTS)
+        }
+
+        val notifId = notificationIdForFriendRequest(requestId)
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            notifId,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_SOCIAL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_SOCIAL)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setAutoCancel(true)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        return try {
+            NotificationManagerCompat.from(context).notify(notifId, notification)
             true
         } catch (_: SecurityException) {
             false
@@ -327,10 +387,13 @@ class AppNotificationManager(private val context: Context) {
         const val CHANNEL_MESSAGES_ID = "sat_messages_channel"
         const val CHANNEL_UPDATES_ID = "sat_updates_channel"
         const val CHANNEL_CALLS_ID = "sat_calls_channel"
+        const val CHANNEL_SOCIAL_ID = "sat_friend_requests_channel"
         const val GROUP_MESSAGES = "sat_messenger_messages"
         const val EXTRA_CHAT_ID = "extra_chat_id"
         const val EXTRA_CALL_ID = "extra_call_id"
         const val EXTRA_CALL_ACTION = "extra_call_action"
+        const val EXTRA_NAV_TAB = "extra_nav_tab"
+        const val NAV_TAB_CONTACTS = "contacts"
         const val ACTION_ACCEPT_CALL = "action_accept_call"
         const val ACTION_DECLINE_CALL = "action_decline_call"
         const val ACTION_END_CALL = "action_end_call"
@@ -338,6 +401,10 @@ class AppNotificationManager(private val context: Context) {
 
         fun notificationIdForChat(chatId: String): Int {
             return (chatId.hashCode() and 0x7FFFFFFF).coerceAtLeast(100)
+        }
+
+        fun notificationIdForFriendRequest(requestId: String): Int {
+            return 30000 + (requestId.hashCode() and 0x0FFF_FFFF)
         }
 
         fun notificationIdForCall(callId: String): Int {

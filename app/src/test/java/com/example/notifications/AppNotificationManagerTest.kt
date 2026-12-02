@@ -5,7 +5,14 @@ import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.util.Log
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.Configuration
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.impl.utils.SynchronousExecutor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -90,5 +97,95 @@ class AppNotificationManagerTest {
         assertTrue(posted)
         val notifications = shadowOf(notificationManager).allNotifications
         assertEquals(1, notifications.size)
+    }
+
+    @Test
+    fun showFriendRequestNotification_whenPermissionGranted_postsWithContactsDeepLink() {
+        shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+
+        val posted = appNotificationManager.showFriendRequestNotification(
+            requestId = "alice_bob",
+            fromUserId = "alice_123",
+            fromUserName = "Alice Executive"
+        )
+
+        assertTrue(posted)
+        val socialChannel = notificationManager.getNotificationChannel(AppNotificationManager.CHANNEL_SOCIAL_ID)
+        assertNotNull(socialChannel)
+        assertEquals(NotificationManager.IMPORTANCE_HIGH, socialChannel?.importance)
+
+        val notifications = shadowOf(notificationManager).allNotifications
+        assertEquals(1, notifications.size)
+        val postedNotification = notifications.first()
+        assertEquals("New Friend Request", postedNotification.extras.getString(Notification.EXTRA_TITLE))
+        assertTrue(
+            postedNotification.extras.getString(Notification.EXTRA_TEXT)
+                ?.contains("Alice Executive") == true
+        )
+        val pendingShadow = shadowOf(postedNotification.contentIntent)
+        val launchIntent: Intent = pendingShadow.savedIntent
+        assertEquals(
+            AppNotificationManager.NAV_TAB_CONTACTS,
+            launchIntent.getStringExtra(AppNotificationManager.EXTRA_NAV_TAB)
+        )
+    }
+
+    @Test
+    fun notificationSyncPrefs_deduplicatesMessagesRequestsAndCallsAcrossWorkers() {
+        val uid = "sync_user_1"
+        NotificationSyncPrefs.clearUser(context, uid)
+
+        assertTrue(NotificationSyncPrefs.markMessageNotifiedIfNew(context, uid, "msg_1"))
+        assertFalse(NotificationSyncPrefs.markMessageNotifiedIfNew(context, uid, "msg_1"))
+
+        assertTrue(NotificationSyncPrefs.markFriendRequestNotifiedIfNew(context, uid, "req_1:100"))
+        assertFalse(NotificationSyncPrefs.markFriendRequestNotifiedIfNew(context, uid, "req_1:100"))
+        // Re-request with newer timestamp notifies again
+        assertTrue(NotificationSyncPrefs.markFriendRequestNotifiedIfNew(context, uid, "req_1:200"))
+
+        assertTrue(NotificationSyncPrefs.markCallNotifiedIfNew(context, uid, "call_1"))
+        assertFalse(NotificationSyncPrefs.markCallNotifiedIfNew(context, uid, "call_1"))
+
+        NotificationSyncPrefs.clearUser(context, uid)
+        assertTrue(NotificationSyncPrefs.markMessageNotifiedIfNew(context, uid, "msg_1"))
+    }
+
+    @Test
+    fun backgroundNotificationScheduler_enqueuesPeriodicAndFollowUpWork() {
+        val config = Configuration.Builder()
+            .setMinimumLoggingLevel(Log.DEBUG)
+            .setExecutor(SynchronousExecutor())
+            .build()
+        runCatching { WorkManager.initialize(context, config) }
+
+        BackgroundNotificationScheduler.schedulePeriodicSync(context)
+        BackgroundNotificationScheduler.scheduleBackgroundFollowUp(context, delaySeconds = 15L)
+
+        val wm = WorkManager.getInstance(context)
+        val periodicInfos = wm.getWorkInfosForUniqueWork(
+            BackgroundNotificationScheduler.UNIQUE_PERIODIC_WORK_NAME
+        ).get()
+        val followUpInfos = wm.getWorkInfosForUniqueWork(
+            BackgroundNotificationScheduler.UNIQUE_FOLLOW_UP_WORK_NAME
+        ).get()
+
+        assertTrue(periodicInfos.any { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.RUNNING })
+        assertTrue(followUpInfos.any { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.RUNNING })
+
+        BackgroundNotificationScheduler.cancelAll(context)
+        val cancelledPeriodic = wm.getWorkInfosForUniqueWork(
+            BackgroundNotificationScheduler.UNIQUE_PERIODIC_WORK_NAME
+        ).get()
+        assertTrue(cancelledPeriodic.all { it.state == WorkInfo.State.CANCELLED })
+    }
+
+    @Test
+    fun manifestDeclaresReceiveBootCompletedPermission() {
+        val pkgInfo = context.packageManager.getPackageInfo(
+            context.packageName,
+            PackageManager.GET_PERMISSIONS
+        )
+        val permissions = pkgInfo.requestedPermissions?.toList().orEmpty()
+        assertTrue(permissions.contains(Manifest.permission.RECEIVE_BOOT_COMPLETED))
     }
 }
