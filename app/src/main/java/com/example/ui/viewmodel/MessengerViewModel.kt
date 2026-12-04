@@ -233,6 +233,11 @@ class MessengerViewModel(
     )
     val systemNotificationsEnabled: StateFlow<Boolean> = _systemNotificationsEnabled.asStateFlow()
 
+    private val _fcmRegistrationToken = MutableStateFlow(
+        NotificationSyncPrefs.getSavedFcmToken(appContext)
+    )
+    val fcmRegistrationToken: StateFlow<String?> = _fcmRegistrationToken.asStateFlow()
+
     private val _isAppInForeground = MutableStateFlow(true)
     private val _pendingNotificationChatId = MutableStateFlow<String?>(null)
     private val _pendingDeepLinkInviteCode = MutableStateFlow<String?>(null)
@@ -730,6 +735,8 @@ class MessengerViewModel(
 
     fun signOut() {
         viewModelScope.launch {
+            runCatching { FirebaseMessaging.getInstance().unsubscribeFromTopic(FCM_TOPIC_ANNOUNCEMENTS) }
+            userRepository.disableFcmToken()
             userRepository.updatePresence(false)
             authRepository.signOut(viewModelScope)
         }
@@ -1157,10 +1164,12 @@ class MessengerViewModel(
         if (!enabled) {
             BackgroundNotificationScheduler.cancelAll(appContext)
             appNotificationManager.cancelAll()
+            runCatching { FirebaseMessaging.getInstance().unsubscribeFromTopic(FCM_TOPIC_ANNOUNCEMENTS) }
+            viewModelScope.launch { userRepository.setFcmNotificationsEnabled(false) }
         } else if (authState.value is AuthUiState.Authenticated) {
             BackgroundNotificationScheduler.schedulePeriodicSync(appContext)
             (authState.value as? AuthUiState.Authenticated)?.user?.uid?.let { uid ->
-                syncFcmTokenRegistration(uid)
+                syncFcmTokenRegistration(uid, forceSync = true)
             }
         }
         _toastMessage.value = if (enabled) {
@@ -1168,6 +1177,11 @@ class MessengerViewModel(
         } else {
             "System notifications muted."
         }
+    }
+
+    fun refreshFcmToken() {
+        val uid = (authState.value as? AuthUiState.Authenticated)?.user?.uid ?: return
+        syncFcmTokenRegistration(uid, forceSync = true, showFeedback = true)
     }
 
     fun sendTestSystemNotification(): Boolean {
@@ -2591,16 +2605,35 @@ class MessengerViewModel(
     }
 
     @Suppress("DEPRECATION")
-    private fun syncFcmTokenRegistration(uid: String) {
+    private fun syncFcmTokenRegistration(
+        uid: String,
+        forceSync: Boolean = false,
+        showFeedback: Boolean = false
+    ) {
         viewModelScope.launch {
+            if (_systemNotificationsEnabled.value) {
+                runCatching { FirebaseMessaging.getInstance().subscribeToTopic(FCM_TOPIC_ANNOUNCEMENTS) }
+            }
             val token = runCatching { FirebaseMessaging.getInstance().token.await() }
                 .getOrNull()
                 ?.takeIf { it.isNotBlank() }
                 ?: NotificationSyncPrefs.getSavedFcmToken(appContext)
-                ?: return@launch
 
+            if (token.isNullOrBlank()) {
+                if (showFeedback) {
+                    _toastMessage.value = "FCM token unavailable yet; Play Services will retry."
+                }
+                return@launch
+            }
+
+            _fcmRegistrationToken.value = token
             NotificationSyncPrefs.saveFcmToken(appContext, token)
-            if (NotificationSyncPrefs.isFcmTokenSynced(appContext, uid, token)) return@launch
+            if (!forceSync && NotificationSyncPrefs.isFcmTokenSynced(appContext, uid, token)) {
+                if (showFeedback) {
+                    _toastMessage.value = "FCM push token is already synced."
+                }
+                return@launch
+            }
 
             val saved = userRepository.saveFcmToken(
                 token = token,
@@ -2608,8 +2641,17 @@ class MessengerViewModel(
             )
             if (saved.isSuccess) {
                 NotificationSyncPrefs.markFcmTokenSynced(appContext, uid, token)
+                if (!_systemNotificationsEnabled.value) {
+                    userRepository.setFcmNotificationsEnabled(false)
+                }
+                if (showFeedback) {
+                    _toastMessage.value = "FCM push token synced to Firebase."
+                }
             } else {
                 BackgroundNotificationScheduler.enqueueTokenSync(appContext, token)
+                if (showFeedback) {
+                    _toastMessage.value = "Token queued for background FCM sync."
+                }
             }
         }
     }
@@ -2629,5 +2671,6 @@ class MessengerViewModel(
         const val KEY_SYSTEM_NOTIFICATIONS_ENABLED = "system_notifications_enabled"
         const val KEY_DISMISSED_UPDATE_TAG = "dismissed_update_tag"
         const val KEY_PINNED_CHATS_PREFIX = "pinned_chat_ids_"
+        const val FCM_TOPIC_ANNOUNCEMENTS = "sat_announcements"
     }
 }

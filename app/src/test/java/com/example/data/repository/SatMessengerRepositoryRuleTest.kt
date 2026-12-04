@@ -938,6 +938,31 @@ class SatMessengerRepositoryRuleTest : FirestoreEmulatorTestBase() {
             assertEquals(token, snap.getString("token"))
             assertEquals("android", snap.getString("platform"))
             assertEquals(aliceUid, snap.getString("userId"))
+            assertEquals(true, snap.getBoolean("notificationsEnabled"))
+
+            val muteRes = withTimeout(DEFAULT_TIMEOUT_MS) {
+                aliceRepo.setFcmNotificationsEnabled(false)
+            }
+            assertTrue("Expected setFcmNotificationsEnabled(false) to succeed", muteRes.isSuccess)
+            val mutedSnap = withTimeout(DEFAULT_TIMEOUT_MS) {
+                firestore.collection("users").document(aliceUid)
+                    .collection("settings").document("fcm")
+                    .get().await()
+            }
+            assertEquals(false, mutedSnap.getBoolean("notificationsEnabled"))
+            assertEquals(token, mutedSnap.getString("token"))
+
+            val disableRes = withTimeout(DEFAULT_TIMEOUT_MS) {
+                aliceRepo.disableFcmToken()
+            }
+            assertTrue("Expected disableFcmToken to succeed", disableRes.isSuccess)
+            val clearedSnap = withTimeout(DEFAULT_TIMEOUT_MS) {
+                firestore.collection("users").document(aliceUid)
+                    .collection("settings").document("fcm")
+                    .get().await()
+            }
+            assertEquals("", clearedSnap.getString("token"))
+            assertEquals(false, clearedSnap.getBoolean("notificationsEnabled"))
         }
     }
 

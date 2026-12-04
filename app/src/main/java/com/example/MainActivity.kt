@@ -168,6 +168,7 @@ class MainActivity : ComponentActivity() {
                 val reportedTarget by viewModel.reportedTarget.collectAsState()
                 val toastMessage by viewModel.toastMessage.collectAsState()
                 val systemNotificationsEnabled by viewModel.systemNotificationsEnabled.collectAsState()
+                val fcmRegistrationToken by viewModel.fcmRegistrationToken.collectAsState()
                 val intentChatId by pendingNotificationChatId.collectAsState()
                 val intentNavTab by pendingNotificationNavTab.collectAsState()
                 val intentDeepLink by pendingDeepLinkUri.collectAsState()
@@ -909,7 +910,9 @@ class MainActivity : ComponentActivity() {
                                          selectedThemeMode = themeMode,
                                          onSelectThemeMode = { mode ->
                                              viewModel.setThemeMode(mode)
-                                         }
+                                         },
+                                         fcmToken = fcmRegistrationToken,
+                                         onRefreshFcmToken = { viewModel.refreshFcmToken() }
                                      )
                                  }
 

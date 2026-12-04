@@ -956,6 +956,55 @@ class UserRepository(
         }
     }
 
+    suspend fun setFcmNotificationsEnabled(enabled: Boolean): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        val path = "users/$uid/settings/fcm"
+        return try {
+            db.collection("users").document(uid)
+                .collection("settings").document("fcm")
+                .set(
+                    mapOf(
+                        "userId" to uid,
+                        "notificationsEnabled" to enabled,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ),
+                    SetOptions.merge()
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun disableFcmToken(): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        val path = "users/$uid/settings/fcm"
+        return try {
+            db.collection("users").document(uid)
+                .collection("settings").document("fcm")
+                .set(
+                    mapOf(
+                        "userId" to uid,
+                        "token" to "",
+                        "notificationsEnabled" to false,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ),
+                    SetOptions.merge()
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
     fun observePrivacySettings(userId: String): Flow<PrivacySettings> {
         val path = "users/$userId/settings/privacy"
         return db.collection("users").document(userId)
