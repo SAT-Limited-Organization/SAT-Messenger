@@ -20,6 +20,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.MetadataChanges
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
@@ -915,6 +916,40 @@ class UserRepository(
                 .collection("settings").document("privacy")
                 .set(payload).await()
             Result.success(Unit)
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveFcmToken(
+        token: String,
+        appVersion: String = ""
+    ): Result<Unit> {
+        val trimmedToken = token.trim()
+        if (trimmedToken.isBlank()) {
+            return Result.failure(IllegalArgumentException("FCM token must not be blank."))
+        }
+        val uid = requireUserId()
+        val path = "users/$uid/settings/fcm"
+        return try {
+            val payload = mutableMapOf<String, Any>(
+                "userId" to uid,
+                "token" to trimmedToken,
+                "platform" to "android",
+                "notificationsEnabled" to true,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (appVersion.isNotBlank()) {
+                payload["appVersion"] = appVersion
+            }
+            db.collection("users").document(uid)
+                .collection("settings").document("fcm")
+                .set(payload, SetOptions.merge())
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)

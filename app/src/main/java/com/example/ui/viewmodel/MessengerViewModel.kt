@@ -55,6 +55,7 @@ import com.example.util.UsernamePolicy
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
+import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -66,6 +67,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import org.webrtc.EglBase
 import org.webrtc.SurfaceViewRenderer
 import java.util.UUID
@@ -334,9 +336,11 @@ class MessengerViewModel(
     private fun onUserAuthenticated(user: FirebaseUser) {
         val uid = user.uid
         currentObservedUserId = uid
+        NotificationSyncPrefs.setLastSignedInUserId(appContext, uid)
         if (_systemNotificationsEnabled.value) {
             BackgroundNotificationScheduler.schedulePeriodicSync(appContext)
         }
+        syncFcmTokenRegistration(uid)
         val resolvedEmail = user.email?.takeIf { it.isNotBlank() }
             ?: user.providerData.firstNotNullOfOrNull { it.email?.takeIf { e -> e.isNotBlank() } }
             ?: ""
@@ -678,6 +682,7 @@ class MessengerViewModel(
         contactDiscoveryService.stopObservingContacts()
         contactDiscoveryService.clear()
         BackgroundNotificationScheduler.cancelAll(appContext)
+        NotificationSyncPrefs.clearLastSignedInUserId(appContext)
         currentObservedUserId?.let { NotificationSyncPrefs.clearUser(appContext, it) }
         currentObservedUserId = null
         appNotificationManager.cancelAll()
@@ -1154,6 +1159,9 @@ class MessengerViewModel(
             appNotificationManager.cancelAll()
         } else if (authState.value is AuthUiState.Authenticated) {
             BackgroundNotificationScheduler.schedulePeriodicSync(appContext)
+            (authState.value as? AuthUiState.Authenticated)?.user?.uid?.let { uid ->
+                syncFcmTokenRegistration(uid)
+            }
         }
         _toastMessage.value = if (enabled) {
             "System notifications enabled."
@@ -2580,6 +2588,30 @@ class MessengerViewModel(
 
     fun clearToast() {
         _toastMessage.value = null
+    }
+
+    @Suppress("DEPRECATION")
+    private fun syncFcmTokenRegistration(uid: String) {
+        viewModelScope.launch {
+            val token = runCatching { FirebaseMessaging.getInstance().token.await() }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?: NotificationSyncPrefs.getSavedFcmToken(appContext)
+                ?: return@launch
+
+            NotificationSyncPrefs.saveFcmToken(appContext, token)
+            if (NotificationSyncPrefs.isFcmTokenSynced(appContext, uid, token)) return@launch
+
+            val saved = userRepository.saveFcmToken(
+                token = token,
+                appVersion = BuildConfig.VERSION_NAME
+            )
+            if (saved.isSuccess) {
+                NotificationSyncPrefs.markFcmTokenSynced(appContext, uid, token)
+            } else {
+                BackgroundNotificationScheduler.enqueueTokenSync(appContext, token)
+            }
+        }
     }
 
     override fun onCleared() {

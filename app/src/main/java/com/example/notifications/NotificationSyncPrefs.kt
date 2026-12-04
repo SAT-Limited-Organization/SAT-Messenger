@@ -3,10 +3,10 @@ package com.example.notifications
 import android.content.Context
 
 /**
- * Shared persistent deduplication & preference store used by both the foreground
- * [com.example.ui.viewmodel.MessengerViewModel] listeners and the background
- * [BackgroundNotificationWorker] so system notifications work reliably after the app
- * is closed or killed without double-posting alerts.
+ * Shared persistent deduplication, session tracking, and FCM token store used by
+ * [com.example.ui.viewmodel.MessengerViewModel], [SatFirebaseMessagingService],
+ * [SatBootReceiver], and [BackgroundNotificationWorker] so system notifications work reliably
+ * even when the app process is killed or after a device reboot without double-posting alerts.
  */
 object NotificationSyncPrefs {
 
@@ -19,6 +19,9 @@ object NotificationSyncPrefs {
     private const val KEY_CALL_PREFIX = "notified_calls_"
     private const val KEY_MSG_SEEDED_PREFIX = "msgs_seeded_"
     private const val KEY_REQ_SEEDED_PREFIX = "reqs_seeded_"
+    private const val KEY_LAST_SIGNED_IN_UID = "last_signed_in_uid"
+    private const val KEY_FCM_TOKEN = "fcm_token"
+    private const val KEY_FCM_SYNCED_TOKEN_PREFIX = "fcm_synced_token_"
     private const val MAX_TRACKED_IDS = 250
 
     private fun settingsPrefs(context: Context) =
@@ -29,6 +32,55 @@ object NotificationSyncPrefs {
 
     fun isSystemNotificationsEnabled(context: Context): Boolean {
         return settingsPrefs(context).getBoolean(KEY_SYSTEM_NOTIFICATIONS_ENABLED, true)
+    }
+
+    @Synchronized
+    fun setLastSignedInUserId(context: Context, userId: String) {
+        if (userId.isBlank()) return
+        syncPrefs(context).edit()
+            .putString(KEY_LAST_SIGNED_IN_UID, userId)
+            .apply()
+    }
+
+    @Synchronized
+    fun getLastSignedInUserId(context: Context): String? {
+        return syncPrefs(context).getString(KEY_LAST_SIGNED_IN_UID, null)?.takeIf { it.isNotBlank() }
+    }
+
+    @Synchronized
+    fun clearLastSignedInUserId(context: Context) {
+        syncPrefs(context).edit()
+            .remove(KEY_LAST_SIGNED_IN_UID)
+            .apply()
+    }
+
+    @Synchronized
+    fun saveFcmToken(context: Context, token: String) {
+        val trimmed = token.trim()
+        if (trimmed.isBlank()) return
+        syncPrefs(context).edit()
+            .putString(KEY_FCM_TOKEN, trimmed)
+            .apply()
+    }
+
+    @Synchronized
+    fun getSavedFcmToken(context: Context): String? {
+        return syncPrefs(context).getString(KEY_FCM_TOKEN, null)?.takeIf { it.isNotBlank() }
+    }
+
+    @Synchronized
+    fun markFcmTokenSynced(context: Context, userId: String, token: String) {
+        if (userId.isBlank() || token.isBlank()) return
+        syncPrefs(context).edit()
+            .putString(KEY_FCM_TOKEN, token)
+            .putString("$KEY_FCM_SYNCED_TOKEN_PREFIX$userId", token)
+            .apply()
+    }
+
+    @Synchronized
+    fun isFcmTokenSynced(context: Context, userId: String, token: String): Boolean {
+        if (userId.isBlank() || token.isBlank()) return false
+        return syncPrefs(context).getString("$KEY_FCM_SYNCED_TOKEN_PREFIX$userId", null) == token
     }
 
     @Synchronized
@@ -119,13 +171,18 @@ object NotificationSyncPrefs {
     @Synchronized
     fun clearUser(context: Context, userId: String) {
         if (userId.isBlank()) return
-        syncPrefs(context).edit()
+        val prefs = syncPrefs(context)
+        val editor = prefs.edit()
             .remove("$KEY_MSG_PREFIX$userId")
             .remove("$KEY_REQ_PREFIX$userId")
             .remove("$KEY_CALL_PREFIX$userId")
             .remove("$KEY_MSG_SEEDED_PREFIX$userId")
             .remove("$KEY_REQ_SEEDED_PREFIX$userId")
-            .apply()
+            .remove("$KEY_FCM_SYNCED_TOKEN_PREFIX$userId")
+        if (prefs.getString(KEY_LAST_SIGNED_IN_UID, null) == userId) {
+            editor.remove(KEY_LAST_SIGNED_IN_UID)
+        }
+        editor.apply()
     }
 
     private fun loadBoundedSet(raw: Set<String>?): LinkedHashSet<String> {

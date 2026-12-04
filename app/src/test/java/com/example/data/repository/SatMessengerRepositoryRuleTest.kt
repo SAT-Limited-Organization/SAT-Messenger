@@ -16,6 +16,7 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import org.robolectric.Shadows.shadowOf
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -913,6 +914,30 @@ class SatMessengerRepositoryRuleTest : FirestoreEmulatorTestBase() {
                 shadowOf(nm).allNotifications.size
             )
             assertTrue(countBeforeSecondRun >= 2)
+        }
+    }
+
+    @Test
+    fun saveFcmToken_persistsTokenToUserSettingsSubcollection() {
+        runBlocking {
+            val aliceUid = signInTestUser(ALICE_EMAIL)
+            val aliceRepo = UserRepository(firestore)
+            val token = "fcm_emulator_token_${System.currentTimeMillis()}"
+
+            val res = withTimeout(DEFAULT_TIMEOUT_MS) {
+                aliceRepo.saveFcmToken(token = token, appVersion = "4.2.0")
+            }
+            assertTrue("Expected saveFcmToken to succeed: ${res.exceptionOrNull()}", res.isSuccess)
+
+            val snap = withTimeout(DEFAULT_TIMEOUT_MS) {
+                firestore.collection("users").document(aliceUid)
+                    .collection("settings").document("fcm")
+                    .get().await()
+            }
+            assertTrue("Expected fcm settings document to exist", snap.exists())
+            assertEquals(token, snap.getString("token"))
+            assertEquals("android", snap.getString("platform"))
+            assertEquals(aliceUid, snap.getString("userId"))
         }
     }
 

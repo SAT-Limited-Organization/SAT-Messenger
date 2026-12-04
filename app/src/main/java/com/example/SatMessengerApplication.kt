@@ -11,9 +11,19 @@ class SatMessengerApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         AppNotificationManager(this).ensureNotificationChannels()
-        val signedIn = runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)
-        if (signedIn && NotificationSyncPrefs.isSystemNotificationsEnabled(this)) {
+        val authUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+        if (!authUid.isNullOrBlank()) {
+            NotificationSyncPrefs.setLastSignedInUserId(this, authUid)
+        }
+        val activeUid = authUid ?: NotificationSyncPrefs.getLastSignedInUserId(this)
+        if (!activeUid.isNullOrBlank() && NotificationSyncPrefs.isSystemNotificationsEnabled(this)) {
             BackgroundNotificationScheduler.schedulePeriodicSync(this)
+            val savedToken = NotificationSyncPrefs.getSavedFcmToken(this)
+            if (!savedToken.isNullOrBlank() &&
+                !NotificationSyncPrefs.isFcmTokenSynced(this, activeUid, savedToken)
+            ) {
+                BackgroundNotificationScheduler.enqueueTokenSync(this, savedToken)
+            }
         }
     }
 }

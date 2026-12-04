@@ -8,18 +8,29 @@ import com.google.firebase.auth.auth
 
 /**
  * Re-registers notification channels and schedules [BackgroundNotificationScheduler]
- * after device reboot or app update so background notifications keep working even before
- * the user reopens SAT Messenger.
+ * after device reboot or app update so background FCM + WorkManager listening keeps working
+ * even before the user reopens SAT Messenger.
  */
 class SatBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
         if (action == Intent.ACTION_BOOT_COMPLETED || action == Intent.ACTION_MY_PACKAGE_REPLACED) {
-            AppNotificationManager(context.applicationContext).ensureNotificationChannels()
-            val signedIn = runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)
-            if (signedIn && NotificationSyncPrefs.isSystemNotificationsEnabled(context)) {
-                BackgroundNotificationScheduler.schedulePeriodicSync(context)
-                BackgroundNotificationScheduler.scheduleBackgroundFollowUp(context, delaySeconds = 5L)
+            val appCtx = context.applicationContext
+            AppNotificationManager(appCtx).ensureNotificationChannels()
+            val authUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+            if (!authUid.isNullOrBlank()) {
+                NotificationSyncPrefs.setLastSignedInUserId(appCtx, authUid)
+            }
+            val activeUid = authUid ?: NotificationSyncPrefs.getLastSignedInUserId(appCtx)
+            if (!activeUid.isNullOrBlank() && NotificationSyncPrefs.isSystemNotificationsEnabled(appCtx)) {
+                BackgroundNotificationScheduler.schedulePeriodicSync(appCtx)
+                BackgroundNotificationScheduler.scheduleBackgroundFollowUp(appCtx, delaySeconds = 5L)
+                val savedToken = NotificationSyncPrefs.getSavedFcmToken(appCtx)
+                if (!savedToken.isNullOrBlank() &&
+                    !NotificationSyncPrefs.isFcmTokenSynced(appCtx, activeUid, savedToken)
+                ) {
+                    BackgroundNotificationScheduler.enqueueTokenSync(appCtx, savedToken)
+                }
             }
         }
     }

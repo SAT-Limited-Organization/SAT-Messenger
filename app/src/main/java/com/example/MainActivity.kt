@@ -107,12 +107,17 @@ class MainActivity : ComponentActivity() {
         configureAppCheck(this, intent)
         enableEdgeToEdge()
         pendingNotificationChatId.value = intent?.getStringExtra(AppNotificationManager.EXTRA_CHAT_ID)
-        if (intent?.getStringExtra(AppNotificationManager.EXTRA_NAV_TAB) == AppNotificationManager.NAV_TAB_CONTACTS) {
+            ?: intent?.getStringExtra("chatId")
+        val navTabExtra = intent?.getStringExtra(AppNotificationManager.EXTRA_NAV_TAB)
+            ?: intent?.getStringExtra("nav_tab")
+        if (navTabExtra == AppNotificationManager.NAV_TAB_CONTACTS) {
             pendingNotificationNavTab.value = MainNavTab.CONTACTS
         }
         pendingDeepLinkUri.value = intent?.data?.toString()
-        intent?.getStringExtra(AppNotificationManager.EXTRA_CALL_ID)?.takeIf { it.isNotBlank() }?.let { callId ->
-            pendingCallIntent.value = callId to intent.getStringExtra(AppNotificationManager.EXTRA_CALL_ACTION)
+        val initialCallId = intent?.getStringExtra(AppNotificationManager.EXTRA_CALL_ID)
+            ?: intent?.getStringExtra("callId")
+        initialCallId?.takeIf { it.isNotBlank() }?.let { callId ->
+            pendingCallIntent.value = callId to intent?.getStringExtra(AppNotificationManager.EXTRA_CALL_ACTION)
         }
 
         setContent {
@@ -1246,13 +1251,17 @@ class MainActivity : ComponentActivity() {
             configureAppCheck(this, intent)
         }
         val chatId = intent.getStringExtra(AppNotificationManager.EXTRA_CHAT_ID)
+            ?: intent.getStringExtra("chatId")
         if (!chatId.isNullOrBlank()) {
             pendingNotificationChatId.value = chatId
         }
-        if (intent.getStringExtra(AppNotificationManager.EXTRA_NAV_TAB) == AppNotificationManager.NAV_TAB_CONTACTS) {
+        val navTabExtra = intent.getStringExtra(AppNotificationManager.EXTRA_NAV_TAB)
+            ?: intent.getStringExtra("nav_tab")
+        if (navTabExtra == AppNotificationManager.NAV_TAB_CONTACTS) {
             pendingNotificationNavTab.value = MainNavTab.CONTACTS
         }
         val callId = intent.getStringExtra(AppNotificationManager.EXTRA_CALL_ID)
+            ?: intent.getStringExtra("callId")
         if (!callId.isNullOrBlank()) {
             pendingCallIntent.value = callId to intent.getStringExtra(AppNotificationManager.EXTRA_CALL_ACTION)
         }
