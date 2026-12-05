@@ -195,12 +195,28 @@ class ContactsScreenAndManualTest {
         composeRule.onNodeWithTag("manual_search_field").performTextClearance()
         composeRule.onNodeWithTag("manual_search_field").performTextInput("Obtainium")
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Downloads, Updates & Sideloading").assertIsDisplayed()
+        composeRule.onNodeWithText("Downloads, Updates & Cross-Platform Packages").assertIsDisplayed()
 
         composeRule.onNodeWithTag("manual_search_field").performTextClearance()
         composeRule.onNodeWithTag("manual_search_field").performTextInput("Community Icons")
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Profile, Group, Channel & Community Icons").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("manual_search_field").performTextClearance()
+        composeRule.onNodeWithTag("manual_search_field").performTextInput("WhatsApp Sticker Vault")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Stickers, GIFs & WhatsApp Sticker Vault").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("manual_search_field").performTextClearance()
+        composeRule.onNodeWithTag("manual_search_field").performTextInput("App Check")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("SAT Limited AI Assistant").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("manual_search_field").performTextClearance()
+        composeRule.onNodeWithTag("manual_search_field").performTextInput("Dark Mode")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Dark Mode, Light Mode & Theme Preferences").assertIsDisplayed()
+
         composeRule.onNodeWithTag("manual_app_version_text").assertIsDisplayed()
         composeRule.onNodeWithText(
             "Version ${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})"

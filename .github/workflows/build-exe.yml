@@ -34,7 +34,7 @@ jobs:
           if ($gradle -match 'versionName\s*=\s*"([^"]+)"') {
             $ver = $Matches[1]
           } else {
-            $ver = "4.2.07.11.2026.14.5.3"
+            $ver = "5.2.07.11.2026.14.5.9"
           }
           "version_name=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 

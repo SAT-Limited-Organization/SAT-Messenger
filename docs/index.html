@@ -14,7 +14,7 @@
       <a class="brand" href="index.html">
         <img src="assets/sat-messenger-logo.jpg" alt="SAT Messenger Logo" />
         <span>SAT Messenger</span>
-        <span class="brand-tag">v4.2.07.11.2026.14.5.1</span>
+        <span class="brand-tag">v5.2.07.11.2026.14.5.9</span>
       </a>
       <div class="nav-links">
         <a href="index.html" class="active">Overview &amp; Downloads</a>
@@ -40,7 +40,7 @@
           <span class="pill blue">Kotlin 2.2.10 · Compose M3</span>
           <span class="pill teal">Firebase Auth &amp; Firestore</span>
           <span class="pill">App ID: <code>com.satmessenger.satlimited</code></span>
-          <span class="pill">Version <code>4.2.07.11.2026.14.5.1</code> (Build 5)</span>
+          <span class="pill">Version <code>5.2.07.11.2026.14.5.9</code> (Build 6)</span>
         </div>
         <div class="cta-row">
           <a class="btn btn-primary" href="https://github.com/SAT-Limited-Organization/SAT-Messenger/releases/latest/download/sat-messenger-release.apk">
@@ -107,6 +107,11 @@
               <td><a href="https://github.com/SAT-Limited-Organization/SAT-Messenger/releases/latest/download/sat-messenger-release.aab"><code>sat-messenger-release.aab</code></a></td>
             </tr>
             <tr>
+              <td><strong>Windows Desktop EXE</strong></td>
+              <td>Windows 10/11 desktop companion (<code>windows_app/</code>)</td>
+              <td><a href="https://github.com/SAT-Limited-Organization/SAT-Messenger/releases/latest/download/sat-messenger-windows.exe"><code>sat-messenger-windows.exe</code></a></td>
+            </tr>
+            <tr>
               <td><strong>SHA-256 Checksums</strong></td>
               <td>Integrity verification across download mirrors</td>
               <td><a href="https://github.com/SAT-Limited-Organization/SAT-Messenger/releases/latest/download/SHA256SUMS.txt"><code>SHA256SUMS.txt</code></a></td>
@@ -120,8 +125,8 @@
           <h3>Package Identity</h3>
           <ul>
             <li><strong>Application ID:</strong> <code>com.satmessenger.satlimited</code></li>
-            <li><strong>Version Name:</strong> <code>4.2.07.11.2026.14.5.1</code></li>
-            <li><strong>Version Code:</strong> <code>5</code></li>
+            <li><strong>Version Name:</strong> <code>5.2.07.11.2026.14.5.9</code></li>
+            <li><strong>Version Code:</strong> <code>6</code></li>
             <li><strong>Android Support:</strong> <code>minSdk 24</code> (Android 7.0) to <code>targetSdk 36</code></li>
           </ul>
         </div>
@@ -152,7 +157,7 @@
           <h3>Sideloading &amp; Obtainium Auto-Updates</h3>
           <ul>
             <li><strong>GitHub Releases (Direct APK):</strong> Download <code>sat-messenger-release.apk</code> (or <code>sat-messenger-debug.apk</code>) on Android, tap the file, and allow <em>"Install unknown apps"</em> for your browser or file manager when prompted.</li>
-            <li><strong>Obtainium Auto-Updates:</strong> Add <code>https://github.com/SAT-Limited-Organization/SAT-Messenger</code> in Obtainium to track versioned releases (<code>v4.2.07.11.2026.14.5.1</code>, etc.) and install updates with one tap.</li>
+            <li><strong>Obtainium Auto-Updates:</strong> Add <code>https://github.com/SAT-Limited-Organization/SAT-Messenger</code> in Obtainium to track versioned releases (<code>v5.2.07.11.2026.14.5.9</code>, etc.) and install updates with one tap.</li>
             <li><strong>Upgrade Continuity:</strong> Keep the same signing keystore across upgrades so Android installs updates cleanly without uninstalling existing local data.</li>
           </ul>
         </div>
@@ -190,21 +195,21 @@
         </div>
 
         <div class="card">
-          <h3>SAT Limited AI Assistant <span class="pill blue">AI + Search</span></h3>
+          <h3>SAT Limited AI Assistant <span class="pill blue">AI + App Check</span></h3>
           <ul>
             <li><strong>Powered by Firebase AI Logic &amp; App Check:</strong> Conversational assistant built directly into the Chats screen with multi-turn context, streaming answers, and zero hardcoded API keys.</li>
             <li><strong>Model Modes &amp; Multimodal Input:</strong> Switch between <strong>Smart</strong> (<code>gemini-3.8-flash</code>), <strong>Fast</strong> (<code>gemini-3.5-flash-lite</code>), and <strong>Reasoning</strong> (<code>gemini-4-argon</code>), and attach photos via Android Photo Picker for visual Q&amp;A.</li>
-            <li><strong>Google Search Grounding:</strong> Toggle live Google Search grounding to enrich answers with web queries and clickable citation source links.</li>
+            <li><strong>Google Search Grounding &amp; Diagnostics:</strong> Toggle live Google Search grounding with clickable citations; if App Check verification fails, ensure Google Play Services and automatic Date &amp; Time are active on a genuine registered build, then tap <strong>Retry</strong>.</li>
           </ul>
         </div>
 
         <div class="card">
-          <h3>Messaging, Reactions, Voice &amp; Media <span class="pill">Real-Time</span></h3>
+          <h3>Messaging, Stickers, GIFs &amp; Voice/Video Calls <span class="pill">Real-Time</span></h3>
           <ul>
-            <li><strong>1-on-1 &amp; Group Chats:</strong> Live typing indicators, read receipts, unread badges, quoted replies, and clear sender attribution.</li>
-            <li><strong>Emoji Reactions:</strong> Long-press any message to add or toggle reactions (👍, ❤️, 😂, 😮, 😢, 🙏, 🔥, 🎉, 👏, 🚀, plus extended emoji picker).</li>
-            <li><strong>Voice Recording &amp; Playback:</strong> Record inline audio clips up to 90 seconds (<code>RECORD_AUDIO</code>), preview before sending, and play/scrub inside chat bubbles.</li>
-            <li><strong>Photo, Video &amp; Document Sharing:</strong> Zero-permission Photo Picker (<code>ImageAndVideo</code>), document composer, full-screen image viewer, inline <code>VideoView</code> player, and chat management controls.</li>
+            <li><strong>1-on-1, Group &amp; Community Calling:</strong> WebRTC voice and video calls for direct chats, Group Rooms, and Communities with active <em>Join Call</em> banners, Leave vs End controls, and multi-participant Call History.</li>
+            <li><strong>Stickers, GIFs &amp; WhatsApp Sticker Vault:</strong> Send built-in/device stickers &amp; GIFs, insert keyboard IME media, or link your phone number to sync <code>.webp</code> stickers shared or imported from WhatsApp.</li>
+            <li><strong>Voice Clips &amp; Reactions:</strong> Record inline audio clips up to 90 seconds (<code>RECORD_AUDIO</code>), toggle emoji reactions, and search messages in-chat.</li>
+            <li><strong>Photo, Video &amp; Document Sharing:</strong> Zero-permission Photo Picker (<code>ImageAndVideo</code>), document composer, full-screen viewer, and flexible group creation + participant adding.</li>
           </ul>
         </div>
 
@@ -213,17 +218,16 @@
           <ul>
             <li><strong>Profile, Group, Channel &amp; Community Icons:</strong> Customize or remove Profile photos, Group Room icons, Channel icons, and Community icons using Android's zero-permission Photo Picker.</li>
             <li><strong>Admin Promotion (Groups, Channels &amp; Communities):</strong> Creators and existing admins can promote or dismiss fellow members as Admins, backed by Cloud Firestore security rules that protect creators.</li>
-            <li><strong>Flexible Broadcast Channels:</strong> Public or invite-only channels with custom categories, follower posting toggles, reactions, and admin management.</li>
-            <li><strong>Communities &amp; Invite Links:</strong> Group departmental rooms and an announcements hub under communities; share/reset deep links (<code>satmessenger://invite/&lt;code&gt;</code> and <code>https://satmessenger.app/invite/&lt;code&gt;</code>).</li>
-            <li><strong>24-Hour Status Updates:</strong> Share text, photos, or short videos as stories with viewer tracking and inline replies.</li>
+            <li><strong>Communities &amp; Subgroups:</strong> Create hubs with <code>📢 Announcements</code>, tap <strong>Add Subgroup</strong> to expand rooms, and auto-sync subgroups when members join.</li>
+            <li><strong>Invite Links &amp; Status:</strong> Share/reset deep links (<code>satmessenger://invite/&lt;code&gt;</code>) and post 24-hour text, photo, or video stories.</li>
           </ul>
         </div>
 
         <div class="card">
-          <h3>Phone Notification Center Alerts <span class="pill">Android 13+</span></h3>
+          <h3>FCM + WorkManager Background Notifications <span class="pill">Android 13+</span></h3>
           <ul>
-            <li><strong>Dedicated Channels:</strong> <em>Direct &amp; Group Messages</em> and <em>Channels &amp; Alerts</em> channels in Android Notification Center.</li>
-            <li><strong>Runtime Permission &amp; Deep Routing:</strong> Requests <code>POST_NOTIFICATIONS</code> cleanly on Android 13+, posts unread alerts when chats are closed, and navigates straight to the target chat on tap.</li>
+            <li><strong>Dedicated Channels:</strong> <em>Direct &amp; Group Messages</em>, <em>Incoming &amp; Active Calls</em>, <em>Friend Requests</em>, and <em>Channels &amp; Alerts</em> channels.</li>
+            <li><strong>Persistent Delivery:</strong> Firebase Cloud Messaging + Jetpack <code>WorkManager</code> + boot receiver deliver incoming messages, calls, and friend requests even when the app process is closed.</li>
           </ul>
         </div>
       </div>
@@ -295,18 +299,22 @@
               <td>Real-time Firebase Authentication, Cloud Firestore sync, and SAT Limited AI requests</td>
             </tr>
             <tr>
-              <td><code>POST_NOTIFICATIONS</code></td>
-              <td>Incoming message alerts in the Android Notification Center (Android 13+)</td>
+              <td><code>POST_NOTIFICATIONS</code> &amp; <code>RECEIVE_BOOT_COMPLETED</code></td>
+              <td>Incoming message, call, and friend request alerts via FCM and persistent <code>WorkManager</code> background sync across reboots (Android 13+)</td>
             </tr>
             <tr>
-              <td><code>RECORD_AUDIO</code></td>
-              <td>Runtime permission requested only when recording voice clips in chat (<code>hardware.microphone</code> marked optional)</td>
+              <td><code>RECORD_AUDIO</code> &amp; <code>MODIFY_AUDIO_SETTINGS</code></td>
+              <td>Runtime microphone permission requested only for voice notes and WebRTC voice/video calls (<code>hardware.microphone</code> marked optional)</td>
+            </tr>
+            <tr>
+              <td><code>CAMERA</code></td>
+              <td>Runtime camera permission requested only when placing or answering video calls (<code>hardware.camera</code> marked optional)</td>
             </tr>
           </tbody>
         </table>
       </div>
       <div class="callout">
-        Photo &amp; video selection uses the Android Photo Picker (<code>PickVisualMedia</code>) and requires <strong>zero broad storage permissions</strong>.
+        Photo, video, and sticker imports use the Android Photo Picker (<code>PickVisualMedia</code>) and share-sheet intents with <strong>zero broad storage permissions</strong>.
       </div>
     </section>
 

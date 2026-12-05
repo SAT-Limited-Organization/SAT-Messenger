@@ -35,8 +35,8 @@
           Search by keyword or filter by category below.
         </p>
         <div class="badge-row">
-          <span class="pill teal">20 Feature Guides</span>
-          <span class="pill blue">Synced with App v4.2.07.11.2026.14.5.1 (Build 5)</span>
+          <span class="pill teal">25 Feature Guides</span>
+          <span class="pill blue">Synced with App v5.2.07.11.2026.14.5.9 (Build 6)</span>
         </div>
       </div>
     </section>
@@ -110,6 +110,34 @@
         tip: "Tap any reaction pill under a message to toggle your own reaction or view everyone who reacted."
       },
       {
+        category: "Calling",
+        badge: "1:1 & Group",
+        title: "Voice & Video Calling & Call History",
+        summary: "Place real-time 1-on-1, Group Room, and Community voice and video calls with live audio controls, active Join Call banners, and call logs.",
+        steps: [
+          "1-on-1 Calls: Tap the Phone or Video icon in any direct chat's top bar, Contact Info, or Contacts row.",
+          "Group Room & Community Calls: Open any Group Room header (or tap Call/Video on any Community card) to ring all members at once.",
+          "Live Join Banner: If a Group or Community call is already in progress, tap 'Join Call' on the active call banner inside the room or community card.",
+          "During a call, toggle Mute, Speakerphone, Camera on/off, or Flip Front/Back camera; use 'Leave Call' to step out of a group/community call while others continue, or 'End Call' to close the session.",
+          "Browse and redial all direct, group, and community outgoing, incoming, or missed calls from the Calls tab."
+        ],
+        tip: "Audio routes automatically for communication mode (earpiece for voice calls, speakerphone for video calls)."
+      },
+      {
+        category: "Stickers & GIFs",
+        badge: "Media + Vault",
+        title: "Stickers, GIFs & WhatsApp Sticker Vault",
+        summary: "Send built-in stickers, animated GIFs, keyboard IME media, and custom stickers synced via your WhatsApp Sticker Vault phone number.",
+        steps: [
+          "In any direct or group chat composer, tap the Smiley / Sticker icon to open the Stickers & GIFs tray.",
+          "Switch between 'Stickers' and 'GIFs', search by keyword, or filter categories (including 'My Vault'). Tap any item to send immediately.",
+          "Tap 'Custom Sticker' or 'Device GIF' to import .webp, .png, or animated .gif files directly via Android's zero-permission Photo/Document Picker, or insert stickers/GIFs straight from your Android keyboard.",
+          "Tap the green 'WhatsApp' chip to open WhatsApp Sticker Vault: enter your phone number and tap 'Save Number' + 'Sync Vault' to tie your custom stickers to your account across devices.",
+          "Import exported .webp sticker files via 'Import .webp / Sticker Files', or open a sticker pack in WhatsApp / a sticker app > Share > SAT Messenger to save straight into My Vault."
+        ],
+        tip: "Android sandboxing blocks apps from reading WhatsApp's private folders directly; linking your phone number + Share/Import syncs your stickers cleanly across devices."
+      },
+      {
         category: "Voice Clips",
         badge: "Audio",
         title: "Voice Recording & In-Chat Audio Playback",
@@ -127,12 +155,12 @@
         category: "Group Rooms",
         badge: "Collaborative",
         title: "Group Chat Rooms",
-        summary: "Create and manage departmental group rooms with shared participant lists and invite links.",
+        summary: "Create flexible group rooms (solo or with colleagues), add participants anytime, host group calls, and share invite links.",
         steps: [
           "Tap the '+' button on the Chats screen and switch to the 'New Group' tab.",
-          "Enter a room name, optional charter/description, and select colleagues or friends to invite.",
-          "Tap 'Create Group' to launch the room in Cloud Firestore.",
-          "Tap the room header or Participants icon inside the chat to view all members and their live availability."
+          "Enter a room name, optional charter/description, optional group icon, and select 0 or more initial colleagues/friends, then tap 'Create Group'.",
+          "Tap the room header to open Group Info and tap 'Add Participants' anytime to invite additional colleagues into the room.",
+          "Use the Phone or Video buttons in the group chat header to start a Group Voice Call or Group Video Call."
         ],
         tip: "Incoming group messages show the sender's name and handle above each bubble for clarity."
       },
@@ -166,26 +194,27 @@
         category: "Communities",
         badge: "Enterprise",
         title: "Communities & Subgroup Hubs",
-        summary: "Organize related group rooms and announcement hubs under one umbrella community.",
+        summary: "Organize departmental subgroup rooms and an announcements hub under one community with community-wide voice & video calling.",
         steps: [
-          "Tap the 'Communities' tab on the bottom navigation bar.",
-          "Tap 'Start a Community' to create a division hub with subgroup rooms.",
-          "Share a Community invite link so members can discover and join linked subgroups."
+          "Tap the 'Communities' tab on the bottom navigation bar and tap the '+' / Community button to create a hub with subgroup rooms.",
+          "Admins can tap 'Add Subgroup' on any community card to create and link new subgroup rooms at any time.",
+          "Tap '📢 Announcements' to broadcast team-wide notices, or tap Voice Call / Video Call on the community card to start a Community Call.",
+          "Share a Community invite link so new members automatically sync into the Community, its Announcements hub, and linked subgroups."
         ],
-        tip: "Every community features an 'Announcements' room for team-wide notices."
+        tip: "When a Community Voice or Video Call is active, any member can tap 'Join Call' right from the community card."
       },
       {
         category: "SAT Limited AI",
-        badge: "AI + Search",
+        badge: "AI + App Check",
         title: "SAT Limited AI Assistant",
-        summary: "Chat with SAT Limited AI using Smart, Fast, or Reasoning modes, live Google Search grounding, and photo analysis.",
+        summary: "Chat with SAT Limited AI using Smart, Fast, or Reasoning modes, live Google Search grounding, photo Q&A, and built-in App Check diagnostics.",
         steps: [
           "Tap the pinned 'SAT Limited AI' card on the Chats tab or the sparkle icon in the Chats top bar.",
           "Choose a response mode: Smart (gemini-3.8-flash), Fast (gemini-3.5-flash-lite), or Reasoning (gemini-4-argon).",
-          "Toggle 'Google Search' to ground answers with live web queries and clickable source citation links.",
-          "Tap the Image icon inside the composer to attach a photo for visual analysis, or tap Clear to reset the thread."
+          "Toggle 'Google Search' to ground answers with live web queries and clickable source citation links, or attach a photo for visual analysis.",
+          "If an error banner appears (e.g. 'App Check verification failed / Firebase App Check token is invalid'), ensure Google Play Services is enabled and updated, verify automatic Date & Time is turned on, install the latest registered build (v5.2.07.11.2026.14.5.9), and tap 'Retry'."
         ],
-        tip: "All requests to SAT Limited AI are protected with Firebase App Check and require zero manual API keys."
+        tip: "All requests to SAT Limited AI are protected with Firebase App Check attestation and require zero manual API keys."
       },
       {
         category: "Admin Controls",
@@ -247,13 +276,14 @@
       },
       {
         category: "Notifications & Badges",
-        badge: "Alerts",
-        title: "Phone Notification Center & Alerts",
-        summary: "Receive incoming message alerts in your phone's Notification Center alongside unread badges.",
+        badge: "FCM + WorkManager",
+        title: "Phone Notification Center, FCM & Background Sync",
+        summary: "Receive incoming messages, calls, and friend request alerts in your Notification Center—even when the app process is closed.",
         steps: [
           "Allow notification permission when prompted (or enable it from the Chats banner or Profile > Notification Center).",
-          "Incoming messages post to your phone Notification Center when the chat isn't open, and tapping a notification opens that conversation directly.",
-          "Use 'Send Test Notification' in Profile to verify Notification Center delivery, or toggle system notifications on/off anytime."
+          "Firebase Cloud Messaging (FCM) paired with Jetpack WorkManager background sync delivers direct/group messages, calls, and friend requests even after swiping the app away or rebooting.",
+          "Open Profile & Settings > Notification Center to inspect your active FCM token status, tap Refresh FCM Token, or send a Test Notification.",
+          "Tapping any notification opens the exact conversation, incoming call, or Contacts Requests tab directly."
         ],
         tip: "Unread counts appear on each chat row and as a green badge on the Chats navigation tab."
       },
@@ -269,6 +299,18 @@
           "Inside any chat, tap the top bar title to open Contact / Group Info with copyable email/phone, shared media, and chat management."
         ],
         tip: "Keep your phone number updated in Profile > Profile Details so device contact discovery can match you."
+      },
+      {
+        category: "Appearance & Theme",
+        badge: "Personalization",
+        title: "Dark Mode, Light Mode & Theme Preferences",
+        summary: "Switch between System Default, Light Mode, and Dark Mode anytime with local DataStore persistence.",
+        steps: [
+          "Open the 'Profile' tab (or Profile & Settings).",
+          "Scroll to 'Appearance & Theme' and choose 'System', 'Light', or 'Dark'.",
+          "Your theme updates instantly across every screen and persists locally on your device."
+        ],
+        tip: "System mode automatically matches your Android display dark/light schedule."
       },
       {
         category: "Chat Management",
@@ -308,14 +350,14 @@
       },
       {
         category: "Downloads & Updates",
-        badge: "Distribution",
-        title: "Downloads, Updates & Sideloading",
-        summary: "Install SAT Messenger cleanly from GitHub Releases, Obtainium, Play Store, or verified mirrors and check updates in-app.",
+        badge: "Android & Windows",
+        title: "Downloads, Updates & Cross-Platform Packages",
+        summary: "Install SAT Messenger on Android (APK/AAB) or Windows Desktop (.exe) from GitHub Releases, Obtainium, or verified mirrors and check updates in-app.",
         steps: [
-          "Download the latest APK or AAB directly from the GitHub Releases page (sat-messenger-release.apk for production or sat-messenger-debug.apk for QA).",
-          "When sideloading an APK outside an app store, enable 'Install unknown apps' for your browser or file manager when Android prompts.",
-          "Track automatic updates via Obtainium by adding https://github.com/SAT-Limited-Organization/SAT-Messenger, and verify downloaded packages against SHA256SUMS.txt.",
-          "Check your currently installed version (v4.2.07.11.2026.14.5.1, Build 5) or tap 'Check for Updates' anytime inside Profile & Settings > App Updates."
+          "Download Android packages (sat-messenger-release.apk / sat-messenger-debug.apk / .aab) or the Windows Desktop client (sat-messenger-windows.exe) directly from the GitHub Releases page.",
+          "When sideloading an APK on Android outside an app store, enable 'Install unknown apps' for your browser or file manager when Android prompts.",
+          "Track automatic Android updates via Obtainium by adding https://github.com/SAT-Limited-Organization/SAT-Messenger, and verify downloaded packages against SHA256SUMS.txt.",
+          "Check your currently installed version (v5.2.07.11.2026.14.5.9, Build 6) or tap 'Check for Updates' anytime inside Profile & Settings > App Updates."
         ],
         tip: "Keep the same signing keystore across upgrades so Android installs updates cleanly without uninstalling existing local data."
       }

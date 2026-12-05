@@ -1,6 +1,6 @@
 # SAT Messenger Documentation (GitHub Pages)
 
-Welcome to the `/docs` portal for **SAT Messenger** (`com.satmessenger.satlimited`, version `4.2.07.11.2026.14.5.1`, `versionCode: 5`).
+Welcome to the `/docs` portal for **SAT Messenger** (`com.satmessenger.satlimited`, version `5.2.07.11.2026.14.5.9`, `versionCode: 6`).
 
 - **Live Documentation Website:** [`docs/index.html`](index.html) *(enable GitHub Pages from branch `main` → folder `/docs`)*
 - **Interactive Web User Manual:** [`docs/manual.html`](manual.html)
@@ -11,7 +11,7 @@ Welcome to the `/docs` portal for **SAT Messenger** (`com.satmessenger.satlimite
 
 ## Quick App Summary
 
-**SAT Messenger** is a native Kotlin and Jetpack Compose enterprise & team messaging application for **SAT Limited**, built on Material Design 3, Firebase Authentication (Google Credential Manager), Firebase AI Logic (`SAT Limited AI`), and real-time Cloud Firestore synchronization.
+**SAT Messenger** is a native Kotlin and Jetpack Compose enterprise & team messaging application for **SAT Limited** (with a companion Windows Desktop client), built on Material Design 3, Firebase Authentication (Google Credential Manager), Firebase AI Logic (`SAT Limited AI`), and real-time Cloud Firestore synchronization.
 
 ### Downloads (GitHub & Other Services)
 
@@ -20,10 +20,11 @@ Welcome to the `/docs` portal for **SAT Messenger** (`com.satmessenger.satlimite
 | **Signed Release APK** | Direct install, Obtainium, APKPure, Uptodown, MDM, mirrors | [`sat-messenger-release.apk`](https://github.com/SAT-Limited-Organization/SAT-Messenger/releases/latest/download/sat-messenger-release.apk) |
 | **Universal Debug APK** | Instant GitHub sideloading & Firebase QA testing | [`sat-messenger-debug.apk`](https://github.com/SAT-Limited-Organization/SAT-Messenger/releases/latest/download/sat-messenger-debug.apk) |
 | **Android App Bundle** | Google Play Console submission | [`sat-messenger-release.aab`](https://github.com/SAT-Limited-Organization/SAT-Messenger/releases/latest/download/sat-messenger-release.aab) |
+| **Windows Desktop EXE** | Windows 10/11 desktop companion (`windows_app/`) | [`sat-messenger-windows.exe`](https://github.com/SAT-Limited-Organization/SAT-Messenger/releases/latest/download/sat-messenger-windows.exe) |
 | **SHA-256 Checksums** | Integrity verification across download mirrors | [`SHA256SUMS.txt`](https://github.com/SAT-Limited-Organization/SAT-Messenger/releases/latest/download/SHA256SUMS.txt) |
 
 - **Application ID:** `com.satmessenger.satlimited`
-- **Version:** `4.2.07.11.2026.14.5.1` (`versionCode: 5`)
+- **Version:** `5.2.07.11.2026.14.5.9` (`versionCode: 6`)
 - **Minimum Android Version:** Android 7.0 (`minSdk 24`, `targetSdk 36`)
 - **Repository Releases:** `https://github.com/SAT-Limited-Organization/SAT-Messenger/releases`
 
@@ -32,10 +33,10 @@ Welcome to the `/docs` portal for **SAT Messenger** (`com.satmessenger.satlimite
 ## Core Capabilities
 
 1. **Google Identity & Pre-Auth Manual:** Google Sign-In via Jetpack `CredentialManager` with automatic Cloud Firestore profile provisioning and a searchable manual accessible directly from the Sign-In screen.
-2. **Contacts Sync, Find Friends & Real-Time Availability:** Live synced colleague directory, device `ContactsContract` friend matching, 5-field global search (name, email, phone, primary & secondary `@username`), friend requests, and real-time status indicators.
-3. **SAT Limited AI Assistant:** Powered by Firebase AI Logic & App Check with **Smart** (`gemini-3.8-flash`), **Fast** (`gemini-3.5-flash-lite`), and **Reasoning** (`gemini-4-argon`) modes, live **Google Search** grounding with clickable source links, and multimodal photo Q&A.
-4. **1-on-1 & Group Messaging, Reactions, Voice & Media:** Typing indicators, read receipts, quoted replies, emoji reactions, 90-second inline voice clips (`RECORD_AUDIO`), and zero-permission Android Photo Picker photo, video, and document sharing.
-5. **Custom Icons, Admin Promotion, Channels, Communities & Updates:** Change/remove Profile photos and Group, Channel, and Community icons, manage admin delegation (`adminIds` + protected creators), share deep links (`satmessenger://invite/<code>`), post 24-hour status stories, and check GitHub Releases in-app.
+2. **Contacts Sync, Find Friends & Real-Time Availability:** Live synced colleague directory, device `ContactsContract` friend matching, 5-field global search (name, email, phone, primary & secondary `@username`), two-way friend requests, and real-time status indicators.
+3. **SAT Limited AI Assistant & App Check:** Powered by Firebase AI Logic & App Check with **Smart** (`gemini-3.8-flash`), **Fast** (`gemini-3.5-flash-lite`), and **Reasoning** (`gemini-4-argon`) modes, live **Google Search** grounding with clickable source links, multimodal photo Q&A, automatic transient failover, and Play Services / App Check retry diagnostics.
+4. **1-on-1, Group & Community Messaging, Calling, Stickers & GIFs:** Typing indicators, read receipts, quoted replies, emoji reactions, 90-second voice clips, built-in/custom Stickers & GIFs + **WhatsApp Sticker Vault** phone sync, WebRTC **1-on-1, Group Room & Community Voice/Video Calls** with live Join banners, and zero-permission Photo Picker media sharing.
+5. **FCM + WorkManager Background Sync, Custom Icons & Updates:** Persistent background notifications for messages, calls, and friend requests even when the app is killed, Profile/Group/Channel/Community icons, admin delegation (`adminIds` + protected creators), Dark/Light/System themes, deep links (`satmessenger://invite/<code>`), 24-hour status stories, and in-app GitHub Release checks.
 
 ---
 

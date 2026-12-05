@@ -48,29 +48,32 @@
         <span class="section-subtitle">Source layout across Kotlin packages, Firebase config, and documentation</span>
       </div>
       <pre><code>├── .github/workflows/
-│   └── release-apk.yml               # Automated APK/AAB build &amp; GitHub Release publisher
+│   └── release-apk.yml               # Automated Android APK/AAB + Windows EXE GitHub Release publisher
 ├── docs/                             # GitHub Pages static documentation &amp; Web User Manual
 │   ├── assets/sat-messenger-logo.jpg # Branded app logo asset
 │   ├── index.html                    # Main GitHub Pages landing &amp; download portal
-│   ├── manual.html                   # Interactive web User Manual (20 searchable sections)
+│   ├── manual.html                   # Interactive web User Manual (25 searchable sections)
 │   ├── architecture.html             # Technical architecture, Firestore schema &amp; CI/CD docs
 │   ├── privacy.html                  # Privacy Policy (data usage, security &amp; user rights)
 │   ├── styles.css                    # SAT Limited Navy &amp; Teal theme stylesheet
 │   └── README.md                     # Markdown documentation index
+├── windows_app/                      # Python/Tkinter Windows Desktop client + PyInstaller build
 ├── app/
 │   ├── build.gradle.kts              # Android app build config &amp; dependencies
 │   ├── google-services.json          # Firebase client configuration (project sat-limited)
 │   └── src/main/java/com/example/
-│       ├── MainActivity.kt           # Edge-to-edge host, lifecycle presence &amp; permissions
+│       ├── MainActivity.kt           # Edge-to-edge host, App Check init, presence &amp; permissions
 │       ├── audio/                    # VoiceRecorderManager &amp; VoicePlayerManager
+│       ├── calls/                    # WebRtcCallManager &amp; CallForegroundService
 │       ├── data/
-│       │   ├── model/                # Firestore models &amp; AvailabilityStatus
-│       │   └── repository/           # Auth, User, Chat, SocialFeatures, Invite &amp; SatAi repositories
-│       ├── notifications/            # AppNotificationManager &amp; notification channels
+│       │   ├── model/                # Firestore models, CallSession, CustomSticker &amp; AvailabilityStatus
+│       │   └── repository/           # Auth, User, Chat, SocialFeatures, Call, Invite &amp; SatAi repositories
+│       ├── media/                    # StickerGifCatalog
+│       ├── notifications/            # SatFirebaseMessagingService, BackgroundNotificationWorker &amp; AppNotificationManager
 │       ├── util/                     # App Check init &amp; MediaAttachmentHelper
 │       └── ui/
-│           ├── components/           # MessageBubble, VoiceComposer, Avatars &amp; Status pills
-│           ├── screens/              # AI, Auth, Chats, Chat/Details, Contacts, Channels, Communities, Status, Profile, Search, Dialogs, Manual
+│           ├── components/           # MessageBubble, StickerGifPickerTray, WhatsAppStickerImportDialog, VoiceComposer
+│           ├── screens/              # AI, Auth, Calls, Chats, Chat/Details, Contacts, Channels, Communities, Status, Profile, Search, Dialogs, Manual
 │           ├── theme/                # Material 3 color scheme &amp; typography
 │           └── viewmodel/            # MessengerViewModel
 ├── firebase-blueprint.json           # Firestore schema &amp; security architecture blueprint
@@ -104,6 +107,11 @@
               <td>Private bookmarked Friends &amp; Colleagues list scoped strictly to the owning user.</td>
             </tr>
             <tr>
+              <td><code>/users/{userId}/customStickers/{stickerId}</code></td>
+              <td><code>CustomSticker</code></td>
+              <td>Imported custom &amp; WhatsApp stickers synced to the user's linked phone number and UID.</td>
+            </tr>
+            <tr>
               <td><code>/users/{userId}/settings/privacy</code></td>
               <td><code>PrivacySettings</code></td>
               <td>Read receipts and last-seen visibility toggles, readable/writable only by <code>userId</code>.</td>
@@ -116,7 +124,12 @@
             <tr>
               <td><code>/chats/{chatId}</code> &amp; <code>/messages/{messageId}</code></td>
               <td><code>Chat</code>, <code>Message</code></td>
-              <td>Direct and group conversations with <code>memberIds</code> gating, typing flags, reactions, voice clips, media, and read receipts.</td>
+              <td>Direct and group conversations with <code>memberIds</code> gating, typing flags, reactions, stickers, GIFs, voice clips, media, and read receipts.</td>
+            </tr>
+            <tr>
+              <td><code>/calls/{callId}</code> &amp; <code>/candidates/{candidateId}</code></td>
+              <td><code>CallSession</code>, <code>CallCandidate</code></td>
+              <td>WebRTC signaling &amp; history for 1-on-1, Group Room, and Community voice &amp; video calls.</td>
             </tr>
             <tr>
               <td><code>/chatRooms/{roomId}</code></td>
@@ -137,6 +150,11 @@
               <td><code>/communities/{communityId}</code></td>
               <td><code>Community</code></td>
               <td>Umbrella communities linking subgroup rooms with creator-protected admin promotion.</td>
+            </tr>
+            <tr>
+              <td><code>/friendRequests/{requestId}</code></td>
+              <td><code>FriendRequest</code></td>
+              <td>Two-way friend requests readable and updatable only by sender/recipient participants.</td>
             </tr>
             <tr>
               <td><code>/reports/{reportId}</code></td>

@@ -37,7 +37,7 @@
         </p>
         <div class="badge-row">
           <span class="pill teal">Effective: November 27, 2026</span>
-          <span class="pill blue">Version <code>4.2.07.11.2026.14.5.1</code> (Build 5)</span>
+          <span class="pill blue">Version <code>5.2.07.11.2026.14.5.9</code> (Build 6)</span>
           <span class="pill green">Zero-Trust Cloud Firestore</span>
         </div>
       </div>
@@ -69,8 +69,8 @@
         <div class="card">
           <h3>Messaging, Media, Voice &amp; Communities <span class="pill teal">Collaboration</span></h3>
           <ul>
-            <li><strong>Conversations &amp; Broadcasts:</strong> Direct chats, group rooms, channels, communities, emoji reactions, read receipts, typing flags, and 24-hour status stories are synced via Cloud Firestore solely to deliver real-time communication to authorized participants.</li>
-            <li><strong>Media &amp; Icons:</strong> Profile photos, group/channel/community icons, chat attachments, and status media selected through the Android Photo Picker are compressed on-device and synced to authorized conversation or group members.</li>
+            <li><strong>Conversations, Calls &amp; Broadcasts:</strong> Direct chats, group rooms, channels, communities, WebRTC voice/video calls, emoji reactions, read receipts, typing flags, and 24-hour status stories are synced via Cloud Firestore solely to deliver real-time communication to authorized participants.</li>
+            <li><strong>Media, Stickers, GIFs &amp; Icons:</strong> Profile photos, group/channel/community icons, chat attachments, custom stickers, WhatsApp sticker vault imports (optional local/WhatsApp phone tag), and status media selected through the Android Photo Picker or share intents are compressed on-device and synced to authorized conversation or group members.</li>
           </ul>
         </div>
 
@@ -178,14 +178,19 @@
               <td>Optional <strong>Find Friends</strong> device contact correlation; revocable anytime in Android App Settings.</td>
             </tr>
             <tr>
-              <td><code>RECORD_AUDIO</code></td>
+              <td><code>RECORD_AUDIO</code> &amp; <code>MODIFY_AUDIO_SETTINGS</code></td>
               <td>Runtime (Opt-In)</td>
-              <td>Requested only when tapping the microphone to record voice notes; revocable anytime in Android App Settings.</td>
+              <td>Requested only when tapping the microphone for voice notes or joining voice/video calls; revocable anytime in Android App Settings.</td>
             </tr>
             <tr>
-              <td><code>POST_NOTIFICATIONS</code></td>
-              <td>Runtime (Android 13+)</td>
-              <td>Posts incoming message alerts to the Notification Center; toggleable in-app or in system settings.</td>
+              <td><code>CAMERA</code></td>
+              <td>Runtime (Opt-In)</td>
+              <td>Requested only when starting or answering a WebRTC video call (<code>hardware.camera</code> optional); revocable anytime in Android App Settings.</td>
+            </tr>
+            <tr>
+              <td><code>POST_NOTIFICATIONS</code> &amp; <code>RECEIVE_BOOT_COMPLETED</code></td>
+              <td>Runtime (Android 13+) / Boot</td>
+              <td>Posts incoming message, call, and friend request alerts via FCM and persistent <code>WorkManager</code> background sync; toggleable in-app or in system settings.</td>
             </tr>
           </tbody>
         </table>

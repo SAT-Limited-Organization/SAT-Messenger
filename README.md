@@ -4,10 +4,10 @@
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.2.10-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org)
 [![Jetpack Compose](https://img.shields.io/badge/UI-Jetpack%20Compose%20M3-4285F4?logo=jetpackcompose&logoColor=white)](https://developer.android.com/jetpack/compose)
 [![Firebase](https://img.shields.io/badge/Backend-Firebase%20Auth%20%26%20Firestore-FFCA28?logo=firebase&logoColor=black)](https://firebase.google.com)
-[![Version](https://img.shields.io/badge/Version-4.2.07.11.2026.14.5.1-0A2540)](app/build.gradle.kts)
+[![Version](https://img.shields.io/badge/Version-5.2.07.11.2026.14.5.9-0A2540)](app/build.gradle.kts)
 [![Docs](https://img.shields.io/badge/Docs-GitHub%20Pages-00BFA5)](https://sat-limited-organization.github.io/SAT-Messenger/)
 
-**SAT Messenger** is a native Kotlin and Jetpack Compose enterprise & team messaging application for **SAT Limited**, built on Material Design 3, Firebase Authentication (Google Credential Manager), and real-time Cloud Firestore synchronization.
+**SAT Messenger** is a native Kotlin and Jetpack Compose enterprise & team messaging application for **SAT Limited** (with a companion **Windows Desktop** client in `windows_app/`), built on Material Design 3, Firebase Authentication (Google Credential Manager), and real-time Cloud Firestore synchronization.
 
 <img width="665" height="568" alt="Screenshot_20261127-190921_1" src="https://github.com/user-attachments/assets/08e382ef-0be5-4378-b19b-3a0c2d9304ed" />
 
@@ -28,11 +28,12 @@
 | **Signed Release APK** | Direct install, Obtainium, APKPure, Uptodown, MDM, mirrors | [`sat-messenger-release.apk`](https://github.com/SAT-Limited-Organization/SAT-Messenger/releases/latest/download/sat-messenger-release.apk) *(requires release signing secrets below)* |
 | **Universal Debug APK** | Instant GitHub sideloading & Firebase QA testing | [`sat-messenger-debug.apk`](https://github.com/SAT-Limited-Organization/SAT-Messenger/releases/latest/download/sat-messenger-debug.apk) |
 | **Android App Bundle** | Google Play Console submission | [`sat-messenger-release.aab`](https://github.com/SAT-Limited-Organization/SAT-Messenger/releases/latest/download/sat-messenger-release.aab) *(requires release signing secrets)* |
+| **Windows Desktop EXE** | Windows 10/11 desktop companion (`windows_app/`) | [`sat-messenger-windows.exe`](https://github.com/SAT-Limited-Organization/SAT-Messenger/releases/latest/download/sat-messenger-windows.exe) |
 | **SHA-256 Checksums** | Integrity verification across download mirrors | [`SHA256SUMS.txt`](https://github.com/SAT-Limited-Organization/SAT-Messenger/releases/latest/download/SHA256SUMS.txt) |
 
 - **All Versioned GitHub Releases:** `https://github.com/SAT-Limited-Organization/SAT-Messenger/releases`
 - **Application ID:** `com.satmessenger.satlimited`
-- **Version:** `4.2.07.11.2026.14.5.1` (`versionCode: 5`)
+- **Version:** `5.2.07.11.2026.14.5.9` (`versionCode: 6`)
 - **Minimum Android Version:** Android 7.0 (`minSdk 24`, `targetSdk 36`)
 - **Third-Party Store Compatibility:**
   - `dependenciesInfo.includeInApk = false` (avoids encrypted Play-only signing blocks inside APKs for clean scanning/verification on F-Droid-compatible trackers & third-party mirrors).
@@ -41,8 +42,8 @@
 
 ### Install & Auto-Update Guides
 
-- **GitHub Releases (Direct APK):** Download `sat-messenger-release.apk` (or `sat-messenger-debug.apk`) on Android, tap the downloaded file, and allow **"Install unknown apps"** for your browser or file manager when prompted.
-- **Obtainium (Auto-Updates from GitHub):** Add `https://github.com/SAT-Limited-Organization/SAT-Messenger` in Obtainium to automatically track versioned releases (`v4.2.07.11.2026.14.5.1`, etc.) and install updates with one tap.
+- **GitHub Releases (Direct APK / EXE):** Download `sat-messenger-release.apk` (or `sat-messenger-debug.apk`) on Android and allow **"Install unknown apps"** when prompted, or download `sat-messenger-windows.exe` for Windows 10/11.
+- **Obtainium (Auto-Updates from GitHub):** Add `https://github.com/SAT-Limited-Organization/SAT-Messenger` in Obtainium to automatically track versioned releases (`v5.2.07.11.2026.14.5.9`, etc.) and install updates with one tap.
 - **Verify Download Integrity:**
   ```bash
   sha256sum -c SHA256SUMS.txt
@@ -95,27 +96,25 @@ gradle :app:assembleRelease :app:bundleRelease
 - **Live Availability Statuses:** Broadcast and view `Available`, `Busy`, `Away`, `In a Meeting`, `Do Not Disturb`, and `Offline` (with relative `Last seen` timestamps) across Contacts, Chats, Conversation Headers, and Profile.
 - **Two-Way Friend Requests & Filtering:** Send/accept/decline friend requests into `/users/{userId}/contacts/{contactId}`, filter by **All**, **Online**, **Friends**, **On Device**, **Requests**, or **Colleagues**, and inspect in-app GitHub Release updates in Profile & Settings.
 
-### SAT Limited AI Assistant
-- **Powered by Firebase AI Logic & App Check:** Conversational AI assistant (`SAT Limited AI`) built directly into the Chats screen with multi-turn context, streaming answers, and zero hardcoded API keys.
+### SAT Limited AI Assistant & App Check
+- **Powered by Firebase AI Logic & App Check:** Conversational AI assistant (`SAT Limited AI`) built directly into the Chats screen with multi-turn context, streaming answers, automatic transient failover, and zero hardcoded API keys.
 - **Model Modes & Multimodal Input:** Switch between **Smart** (`gemini-3.8-flash`), **Fast** (`gemini-3.5-flash-lite`), and **Reasoning** (`gemini-4-argon`), and attach photos via the Android Photo Picker for multimodal visual Q&A.
-- **Google Search Grounding:** Toggle **Google Search** grounding to enrich answers with live web searches and clickable citation source links.
+- **Google Search Grounding & Troubleshooting:** Toggle **Google Search** grounding to enrich answers with live web searches and clickable citation links. If *"App Check verification failed / Firebase App Check token is invalid"* appears, verify **Google Play Services** is enabled & updated, set device **Date & Time** to automatic, ensure your installed APK matches `com.satmessenger.satlimited`, and tap **Retry**.
 
-### Messaging, Reactions, Media & Voice Clips
-- **1-on-1 & Group Chats:** Real-time messages with live typing indicators, read receipts, unread badges, quoted replies, and `MessageBubble` styling for incoming/outgoing bubbles.
-- **Emoji Reactions:** Long-press any message to add or toggle emoji reactions (`👍`, `❤️`, `😂`, `😮`, `😢`, `🙏`, `🔥`, `🎉`, `👏`, `🚀`, plus an extended emoji picker) stored in Firestore.
-- **Voice Recording & Playback:** Record inline audio clips up to 90 seconds using the device microphone (`RECORD_AUDIO` runtime permission), preview before sending, and play/scrub directly inside chat bubbles.
-- **Photo, Video & Document Sharing:** Zero-permission Android Photo Picker (`ImageAndVideo`) and document attachment composer in Chats and Status, full-screen image viewer & inline `VideoView` clip player, and message deletion/chat clearing.
+### Messaging, Calling, Stickers, GIFs & Voice Clips
+- **1-on-1, Group & Community Calling (WebRTC):** Start voice and video calls in direct chats, Group Rooms, and Communities, join live calls via active **Join Call** banners, switch between **Leave Call** and **End Call**, and redial from **Call History**.
+- **Stickers, GIFs & WhatsApp Sticker Vault:** Browse built-in stickers and animated GIFs, import custom `.webp`/`.png`/`.gif` files, insert keyboard IME media, and link your phone number in **WhatsApp Sticker Vault** to sync shared/imported WhatsApp stickers across devices.
+- **1-on-1 & Group Chats:** Real-time messages with live typing indicators, read receipts, unread badges, quoted replies, in-chat message search, pinned chats, and Dark/Light/System theme controls.
+- **Emoji Reactions, Voice & Media:** Long-press messages for emoji reactions, record up to 90s voice clips (`RECORD_AUDIO`), and share photos/videos/documents via zero-permission Photo Picker & Storage Access Framework.
 
 ### Icons, Admin Promotion, Flexible Channels, Communities & Status
 - **Custom Profile, Group, Channel & Community Icons:** Change or remove your Profile avatar anytime, and let admins set, update, or remove icons for **Group Rooms**, **Channels**, and **Communities** via the zero-permission Photo Picker.
-- **Admin Promotion (Groups, Channels & Communities):** Creators and existing admins can promote or dismiss fellow members as Admins in **Group Rooms**, **Channels**, and **Communities**—backed by Cloud Firestore security rules that protect creators and prevent privilege escalation.
-- **Flexible Broadcast Channels:** Create public or invite-only channels with customizable categories, follower posting permissions, post reactions, and admin role management.
-- **Communities:** Group related departmental rooms and an announcements hub under shared communities with member/admin delegation.
-- **Shareable Invite Links & Deep Links:** Generate, copy, revoke/reset, and redeem invite codes and `satmessenger://invite/<code>` / `https://satmessenger.app/invite/<code>` links for **Channels**, **Group Rooms**, and **Communities**.
-- **24-Hour Status Updates:** Share text, photos, or short video clips as status stories with viewer tracking and inline replies.
+- **Admin Promotion & Flexible Groups:** Creators and existing admins can promote or dismiss Admins in **Group Rooms**, **Channels**, and **Communities**; create groups with 0+ initial members and add participants later from Group Info.
+- **Communities & Subgroups:** Create communities with `📢 Announcements`, add new subgroups anytime via **Add Subgroup**, and auto-sync subgroup membership when joining.
+- **Shareable Invite Links & Status:** Generate, copy, revoke/reset, and redeem invite codes and `satmessenger://invite/<code>` / `https://satmessenger.app/invite/<code>` links, plus 24-hour Status stories.
 
-### Phone Notification Center Alerts
-- **System Notifications:** Dedicated Android notification channels (`Direct & Group Messages` and `Channels & Alerts`) with runtime `POST_NOTIFICATIONS` permission handling on Android 13+ and deep-link navigation straight into the relevant chat.
+### Background Notifications (FCM + WorkManager)
+- **Persistent Delivery When App Is Killed:** `SatFirebaseMessagingService`, Jetpack `WorkManager` (`BackgroundNotificationWorker`), and `SatBootReceiver` deliver direct/group messages, incoming calls, and **Friend Requests** to dedicated Android Notification Center channels even after the app process is closed or rebooted.
 
 ---
 
@@ -125,27 +124,30 @@ The app follows **MVVM** + **Clean Repository Architecture** with reactive Kotli
 
 ```text
 ├── .github/workflows/
-│   └── release-apk.yml               # Automated APK build & GitHub Release publisher
+│   └── release-apk.yml               # Automated Android APK/AAB + Windows EXE publisher
 ├── docs/                             # GitHub Pages static site & web User Manual
 │   ├── index.html                    # Landing page, downloads & full app docs
-│   ├── manual.html                   # Interactive searchable web User Manual
+│   ├── manual.html                   # Interactive searchable web User Manual (25 guides)
 │   ├── architecture.html             # Architecture, Firestore schema & CI/CD docs
 │   ├── privacy.html                  # Privacy Policy (data usage, security, user rights)
 │   └── README.md                     # Markdown documentation index
+├── windows_app/                      # Companion Windows Desktop client + PyInstaller build
 ├── app/
 │   ├── build.gradle.kts              # Android app build config & dependencies
 │   ├── google-services.json          # Firebase client configuration
 │   └── src/main/java/com/example/
-│       ├── MainActivity.kt           # Edge-to-edge host, lifecycle presence & permissions
+│       ├── MainActivity.kt           # Edge-to-edge host, App Check init, presence & permissions
 │       ├── audio/                    # VoiceRecorderManager & VoicePlayerManager
+│       ├── calls/                    # WebRtcCallManager & CallForegroundService
 │       ├── data/
-│       │   ├── model/                # Firestore models & AvailabilityStatus
-│       │   └── repository/           # Auth, User, Chat, SocialFeatures, Invite & SatAi repositories
-│       ├── notifications/            # AppNotificationManager & channels
+│       │   ├── model/                # Firestore models, CallSession, CustomSticker & AvailabilityStatus
+│       │   └── repository/           # Auth, User, Chat, SocialFeatures, Call, Invite & SatAi repositories
+│       ├── media/                    # StickerGifCatalog
+│       ├── notifications/            # SatFirebaseMessagingService, BackgroundNotificationWorker & AppNotificationManager
 │       ├── util/                     # App Check init & MediaAttachmentHelper
 │       └── ui/
-│           ├── components/           # MessageBubble, VoiceComposer, Avatars & Status pills
-│           ├── screens/              # AI, Auth, Chats, Chat/Details, Contacts, Channels, Communities, Status, Profile, Search, Dialogs, Manual
+│           ├── components/           # MessageBubble, StickerGifPickerTray, WhatsAppStickerImportDialog, VoiceComposer
+│           ├── screens/              # AI, Auth, Calls, Chats, Chat/Details, Contacts, Channels, Communities, Status, Profile, Search, Dialogs, Manual
 │           ├── theme/                # Material 3 color scheme & typography
 │           └── viewmodel/            # MessengerViewModel
 ├── firebase-blueprint.json           # Firestore schema & security architecture blueprint
@@ -163,8 +165,9 @@ The app follows **MVVM** + **Clean Repository Architecture** with reactive Kotli
 | UI Framework | Jetpack Compose (BOM `2024.09.00`), Material Design 3 |
 | AI & Grounding | Firebase AI Logic (`firebase-ai`), Firebase App Check, Google Search Grounding |
 | Authentication | Firebase Auth, Jetpack `CredentialManager`, Google Identity |
-| Cloud Database | Cloud Firestore with real-time snapshot listeners & server timestamps |
-| Media & Audio | Coil Compose `2.7.0`, Android Photo Picker (Image & Video), `VideoView`, `MediaRecorder` / `MediaPlayer` |
+| Cloud Database & Push | Cloud Firestore, Firebase Cloud Messaging (`firebase-messaging`), Jetpack `WorkManager` |
+| Calling & Media | Stream WebRTC Android (`stream-webrtc-android`), Coil Compose `2.7.0` + `coil-gif`, Photo Picker |
+| Windows Desktop | Python `3.11`, Tkinter desktop UI (`windows_app/`), PyInstaller `--onefile` |
 | Testing | JUnit 4, Robolectric `4.16.1`, Compose UI Test, Firebase Auth & Firestore Emulators |
 
 ---
@@ -173,11 +176,12 @@ The app follows **MVVM** + **Clean Repository Architecture** with reactive Kotli
 
 | Permission | Usage |
 | :--- | :--- |
-| `INTERNET` / `ACCESS_NETWORK_STATE` | Real-time Firebase Authentication & Cloud Firestore sync |
-| `POST_NOTIFICATIONS` | Incoming message alerts in the Android Notification Center (Android 13+) |
-| `RECORD_AUDIO` | Runtime permission requested only when recording voice clips in chat |
+| `INTERNET` / `ACCESS_NETWORK_STATE` | Real-time Firebase Authentication, Cloud Firestore sync, AI Logic, and WebRTC signaling |
+| `POST_NOTIFICATIONS` | Incoming message, call, and friend request alerts in Notification Center (Android 13+) |
+| `RECORD_AUDIO` | Runtime permission requested when recording voice clips or placing voice/video calls |
+| `CAMERA` | Runtime permission requested only when initiating or accepting video calls |
 
-Image selection uses the Android Photo Picker (`PickVisualMedia`) and requires no broad storage permissions.
+Image and sticker selection uses the Android Photo Picker (`PickVisualMedia`) / Storage Access Framework (`OpenDocument`) and requires no broad storage permissions.
 
 ---
 

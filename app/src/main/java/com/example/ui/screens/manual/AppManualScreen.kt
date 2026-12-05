@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.DonutLarge
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Group
@@ -45,6 +46,7 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
@@ -175,16 +177,36 @@ private val MANUAL_SECTIONS = listOf(
         category = "Calling",
         title = "Voice & Video Calling & Call History",
         icon = Icons.Default.Call,
-        badge = "WebRTC",
-        summary = "Place real-time 1-on-1 voice and video calls with live audio controls, camera switching, and call logs.",
+        badge = "1:1 & Group",
+        summary = "Place real-time 1-on-1, Group Room, and Community voice and video calls with live audio controls, active Join Call banners, and call logs.",
         steps = listOf(
-            "Start a call from any 1-on-1 chat's top bar (Phone / Video icons), Contact Info, the Contacts tab, or tap the Calls tab to redial.",
-            "When an incoming call arrives, tap Accept to connect or Decline directly from the overlay or CallStyle notification.",
-            "During a call, toggle Mute, Speakerphone, Camera on/off, or Flip Front/Back camera from the bottom control dock.",
-            "Browse all outgoing, incoming, and missed calls inside the Calls tab with All, Missed, and Video filters."
+            "1-on-1 Calls: Tap the Phone or Video icon in any direct chat's top bar, Contact Info, or Contacts row.",
+            "Group Room & Community Calls: Open any Group Room header (or tap Call/Video on any Community card) to ring all members at once.",
+            "Live Join Banner: If a Group or Community call is already in progress, tap 'Join Call' on the active call banner inside the room or community card.",
+            "During a call, toggle Mute, Speakerphone, Camera on/off, or Flip Front/Back camera; use 'Leave Call' to step out of a group/community call while others continue, or 'End Call' to close the session.",
+            "Browse and redial all direct, group, and community outgoing, incoming, or missed calls from the Calls tab."
         ),
         tips = listOf(
             "Audio routes automatically for communication mode (earpiece for voice calls, speakerphone for video calls)."
+        )
+    ),
+    ManualSection(
+        id = "stickers_gifs_whatsapp",
+        category = "Stickers & GIFs",
+        title = "Stickers, GIFs & WhatsApp Sticker Vault",
+        icon = Icons.Default.EmojiEmotions,
+        badge = "Media + Vault",
+        summary = "Send built-in stickers, animated GIFs, keyboard IME media, and custom stickers synced via your WhatsApp Sticker Vault phone number.",
+        steps = listOf(
+            "In any direct or group chat composer, tap the Smiley / Sticker icon to open the Stickers & GIFs tray.",
+            "Switch between 'Stickers' and 'GIFs', search by keyword, or filter categories (including 'My Vault'). Tap any item to send immediately.",
+            "Tap 'Custom Sticker' or 'Device GIF' to import .webp, .png, or animated .gif files directly via Android's zero-permission Photo/Document Picker, or insert stickers/GIFs straight from your Android keyboard.",
+            "Tap the green 'WhatsApp' chip to open WhatsApp Sticker Vault: enter your phone number and tap 'Save Number' + 'Sync Vault' to tie your custom stickers to your account across devices.",
+            "Import exported .webp sticker files via 'Import .webp / Sticker Files', or open a sticker pack in WhatsApp / a sticker app > Share > SAT Messenger to save straight into My Vault."
+        ),
+        tips = listOf(
+            "Android sandboxing blocks apps from reading WhatsApp's private folders directly; linking your phone number + Share/Import syncs your stickers cleanly across devices.",
+            "Long-press any sticker in My Vault (or tap its trash icon inside the Vault dialog) to delete it."
         )
     ),
     ManualSection(
@@ -211,12 +233,12 @@ private val MANUAL_SECTIONS = listOf(
         title = "Group Chat Rooms",
         icon = Icons.Default.Group,
         badge = "Collaborative",
-        summary = "Create and manage departmental group rooms with shared participant lists and invite links.",
+        summary = "Create flexible group rooms (solo or with colleagues), add participants anytime, host group calls, and share invite links.",
         steps = listOf(
             "Tap the '+' button on the Chats screen and switch to the 'New Group' tab.",
-            "Enter a room name, optional charter/description, and select colleagues or friends to invite.",
-            "Tap 'Create Group' to launch the room in Cloud Firestore.",
-            "Tap the room header or Participants icon inside the chat to view all members and their live availability."
+            "Enter a room name, optional charter/description, optional group icon, and select 0 or more initial colleagues/friends, then tap 'Create Group'.",
+            "Tap the room header to open Group Info and tap 'Add Participants' anytime to invite additional colleagues into the room.",
+            "Use the Phone or Video buttons in the group chat header to start a Group Voice Call or Group Video Call."
         ),
         tips = listOf(
             "Incoming group messages show the sender's name and handle above each bubble for clarity."
@@ -262,14 +284,15 @@ private val MANUAL_SECTIONS = listOf(
         title = "Communities & Subgroup Hubs",
         icon = Icons.Default.Groups,
         badge = "Enterprise",
-        summary = "Organize related group rooms and announcement hubs under one umbrella community.",
+        summary = "Organize departmental subgroup rooms and an announcements hub under one community with community-wide voice & video calling.",
         steps = listOf(
-            "Tap the 'Communities' tab on the bottom navigation bar.",
-            "Tap 'Start a Community' to create a division hub with subgroup rooms.",
-            "Share a Community invite link so members can discover and join linked subgroups."
+            "Tap the 'Communities' tab on the bottom navigation bar and tap the '+' / Community button to create a hub with subgroup rooms.",
+            "Admins can tap 'Add Subgroup' on any community card to create and link new subgroup rooms at any time.",
+            "Tap '📢 Announcements' to broadcast team-wide notices, or tap Voice Call / Video Call on the community card to start a Community Call.",
+            "Share a Community invite link so new members automatically sync into the Community, its Announcements hub, and linked subgroups."
         ),
         tips = listOf(
-            "Every community features an '📢 Announcements' room for team-wide notices."
+            "When a Community Voice or Video Call is active, any member can tap 'Join Call' right from the community card."
         )
     ),
     ManualSection(
@@ -277,16 +300,17 @@ private val MANUAL_SECTIONS = listOf(
         category = "SAT Limited AI",
         title = "SAT Limited AI Assistant",
         icon = Icons.Default.AutoAwesome,
-        badge = "AI + Search",
-        summary = "Chat with SAT Limited AI using Smart, Fast, or Reasoning modes, live Google Search grounding, and photo analysis.",
+        badge = "AI + App Check",
+        summary = "Chat with SAT Limited AI using Smart, Fast, or Reasoning modes, live Google Search grounding, photo Q&A, and built-in App Check diagnostics.",
         steps = listOf(
             "Tap the pinned 'SAT Limited AI' card on the Chats tab or the sparkle icon in the Chats top bar.",
             "Choose a response mode: Smart (balanced + search), Fast (low-latency), or Reasoning (deep technical analysis).",
-            "Toggle 'Google Search' to ground answers with live web queries and clickable source citation links.",
-            "Tap the Image icon inside the composer to attach a photo for visual analysis, or tap Clear to reset the thread."
+            "Toggle 'Google Search' to ground answers with live web queries and clickable source citation links, or attach a photo for visual analysis.",
+            "If an error banner appears (e.g. 'App Check verification failed / Firebase App Check token is invalid'), ensure Google Play Services is enabled and updated, verify automatic Date & Time is turned on, make sure you are running the latest registered build (v${BuildConfig.VERSION_NAME}), and tap 'Retry'."
         ),
         tips = listOf(
-            "All requests to SAT Limited AI are protected with Firebase App Check and require zero manual API keys."
+            "All requests to SAT Limited AI are protected with Firebase App Check attestation and require zero manual API keys.",
+            "Long-running Smart or Reasoning prompts automatically fail over to Fast mode on transient timeouts or quota limits (never bypassing App Check security)."
         )
     ),
     ManualSection(
@@ -370,14 +394,15 @@ private val MANUAL_SECTIONS = listOf(
     ManualSection(
         id = "system_notifications",
         category = "Notifications & Badges",
-        title = "Phone Notification Center & Alerts",
+        title = "Phone Notification Center, FCM & Background Sync",
         icon = Icons.Default.NotificationsActive,
-        badge = "Alerts",
-        summary = "Receive incoming message alerts in your phone's Notification Center alongside unread badges.",
+        badge = "FCM + WorkManager",
+        summary = "Receive incoming messages, calls, and friend request alerts in your Notification Center—even when the app process is closed.",
         steps = listOf(
             "Allow notification permission when prompted (or enable it from the Chats banner or Profile > Notification Center).",
-            "Incoming messages post to your phone Notification Center when the chat isn't open, and tapping a notification opens that conversation directly.",
-            "Use 'Send Test Notification' in Profile to verify Notification Center delivery, or toggle system notifications on/off anytime."
+            "Firebase Cloud Messaging (FCM) paired with Jetpack WorkManager background sync delivers direct/group messages, calls, and friend requests even after swiping the app away or rebooting.",
+            "Open Profile & Settings > Notification Center to inspect your active FCM token status, tap Refresh FCM Token, or send a Test Notification.",
+            "Tapping any notification opens the exact conversation, incoming call, or Contacts Requests tab directly."
         ),
         tips = listOf(
             "Unread counts appear on each chat row and as a green badge on the Chats navigation tab."
@@ -398,6 +423,22 @@ private val MANUAL_SECTIONS = listOf(
         ),
         tips = listOf(
             "Keep your phone number updated in Profile > Profile Details so device contact discovery can match you."
+        )
+    ),
+    ManualSection(
+        id = "appearance_and_theme",
+        category = "Appearance & Theme",
+        title = "Dark Mode, Light Mode & Theme Preferences",
+        icon = Icons.Default.Palette,
+        badge = "Personalization",
+        summary = "Switch between System Default, Light Mode, and Dark Mode anytime with local DataStore persistence.",
+        steps = listOf(
+            "Open the 'Profile' tab (or Profile & Settings).",
+            "Scroll to 'Appearance & Theme' and choose 'System', 'Light', or 'Dark'.",
+            "Your theme updates instantly across every screen and persists locally on your device."
+        ),
+        tips = listOf(
+            "System mode automatically matches your Android display dark/light schedule."
         )
     ),
     ManualSection(
@@ -472,14 +513,14 @@ private val MANUAL_SECTIONS = listOf(
     ManualSection(
         id = "downloads_and_updates",
         category = "Downloads & Updates",
-        title = "Downloads, Updates & Sideloading",
+        title = "Downloads, Updates & Cross-Platform Packages",
         icon = Icons.Default.Download,
-        badge = "Distribution",
-        summary = "Install SAT Messenger cleanly from GitHub Releases, Obtainium, Play Store, or verified mirrors and check updates in-app.",
+        badge = "Android & Windows",
+        summary = "Install SAT Messenger on Android (APK/AAB) or Windows Desktop (.exe) from GitHub Releases, Obtainium, or verified mirrors and check updates in-app.",
         steps = listOf(
-            "Download the latest APK or AAB directly from the GitHub Releases page (sat-messenger-release.apk for production or sat-messenger-debug.apk for QA).",
-            "When sideloading an APK outside an app store, enable 'Install unknown apps' for your browser or file manager when Android prompts.",
-            "Track automatic updates via Obtainium by adding the GitHub repository URL, and verify downloaded packages against SHA256SUMS.txt.",
+            "Download Android packages (sat-messenger-release.apk / sat-messenger-debug.apk / .aab) or the Windows Desktop client (sat-messenger-windows.exe) directly from GitHub Releases.",
+            "When sideloading an APK on Android outside an app store, enable 'Install unknown apps' for your browser or file manager when prompted.",
+            "Track automatic Android updates via Obtainium by adding the GitHub repository URL, and verify downloaded packages against SHA256SUMS.txt.",
             "Check your currently installed version (v${BuildConfig.VERSION_NAME}, Build ${BuildConfig.VERSION_CODE}) or tap 'Check for Updates' anytime inside Profile & Settings > App Updates."
         ),
         tips = listOf(
@@ -505,6 +546,7 @@ fun AppManualScreen(
         "Contacts & Availability",
         "Direct Chats",
         "Calling",
+        "Stickers & GIFs",
         "Voice Clips",
         "Group Rooms",
         "Admin Controls",
@@ -516,6 +558,7 @@ fun AppManualScreen(
         "Icons & Photos",
         "Notifications & Badges",
         "Search & Details",
+        "Appearance & Theme",
         "Chat Management",
         "Real-Time & Receipts",
         "Privacy & Safety",
@@ -635,7 +678,7 @@ fun AppManualScreen(
                         }
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Everything you need to know about Google sign-in, SAT Limited AI, voice & video calling, in-chat message search, live contact availability, Find Friends, direct & group chats, icons, admin promotion, voice clips, media sharing, invite links, flexible channels, notifications, and in-app updates.",
+                            text = "Everything you need to know about Google sign-in, SAT Limited AI & App Check, 1-on-1/Group/Community voice & video calls, Stickers, GIFs & WhatsApp Sticker Vault, FCM background notifications, live contact availability, groups, communities, theme controls, and cross-platform downloads.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = Color.White.copy(alpha = 0.8f)
                         )

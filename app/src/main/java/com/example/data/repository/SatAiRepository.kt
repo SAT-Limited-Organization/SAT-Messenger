@@ -6,10 +6,18 @@ import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.Tool
 import com.google.firebase.ai.type.content
+import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 
 enum class SatAiMode(
@@ -81,49 +89,54 @@ open class SatAiRepository {
         }
     }
 
+    private fun buildModel(
+        modelName: String,
+        level: ThinkingLevel,
+        webGroundingEnabled: Boolean
+    ): GenerativeModel {
+        val config = generationConfig {
+            thinkingConfig = thinkingConfig {
+                thinkingLevel = level
+            }
+        }
+        return if (webGroundingEnabled) {
+            Firebase.ai.generativeModel(
+                modelName = modelName,
+                tools = listOf(Tool.googleSearch()),
+                generationConfig = config,
+                systemInstruction = systemPromptContent
+            )
+        } else {
+            Firebase.ai.generativeModel(
+                modelName = modelName,
+                generationConfig = config,
+                systemInstruction = systemPromptContent
+            )
+        }
+    }
+
     private val balancedModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = SatAiMode.SMART.modelName,
-            systemInstruction = systemPromptContent
-        )
+        buildModel(SatAiMode.SMART.modelName, ThinkingLevel.LOW, webGroundingEnabled = false)
     }
 
     private val balancedGroundedModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = SatAiMode.SMART.modelName,
-            tools = listOf(Tool.googleSearch()),
-            systemInstruction = systemPromptContent
-        )
+        buildModel(SatAiMode.SMART.modelName, ThinkingLevel.LOW, webGroundingEnabled = true)
     }
 
     private val fastModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = SatAiMode.FAST.modelName,
-            systemInstruction = systemPromptContent
-        )
+        buildModel(SatAiMode.FAST.modelName, ThinkingLevel.MINIMAL, webGroundingEnabled = false)
     }
 
     private val fastGroundedModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = SatAiMode.FAST.modelName,
-            tools = listOf(Tool.googleSearch()),
-            systemInstruction = systemPromptContent
-        )
+        buildModel(SatAiMode.FAST.modelName, ThinkingLevel.MINIMAL, webGroundingEnabled = true)
     }
 
     private val reasoningModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = SatAiMode.REASONING.modelName,
-            systemInstruction = systemPromptContent
-        )
+        buildModel(SatAiMode.REASONING.modelName, ThinkingLevel.LOW, webGroundingEnabled = false)
     }
 
     private val reasoningGroundedModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = SatAiMode.REASONING.modelName,
-            tools = listOf(Tool.googleSearch()),
-            systemInstruction = systemPromptContent
-        )
+        buildModel(SatAiMode.REASONING.modelName, ThinkingLevel.LOW, webGroundingEnabled = true)
     }
 
     private fun resolveModel(mode: SatAiMode, webGroundingEnabled: Boolean): GenerativeModel {
@@ -170,6 +183,7 @@ open class SatAiRepository {
         model: GenerativeModel,
         sdkHistory: List<Content>,
         promptContent: Content,
+        timeoutMs: Long,
         onPartialText: (String) -> Unit
     ): SatAiStreamResult {
         val accumulated = StringBuilder()
@@ -182,7 +196,7 @@ open class SatAiRepository {
             model.startChat(history = sdkHistory).sendMessageStream(promptContent)
         }
 
-        withTimeout(AI_TIMEOUT_MS) {
+        withTimeout(timeoutMs) {
             stream.collect { chunk ->
                 val piece = chunk.text.orEmpty()
                 if (piece.isNotEmpty()) {
@@ -215,7 +229,7 @@ open class SatAiRepository {
 
         if (accumulated.isBlank()) {
             // Fallback to unary call in case the stream completed without emitting text deltas
-            val unaryResponse = withTimeout(AI_TIMEOUT_MS) {
+            val unaryResponse = withTimeout(timeoutMs) {
                 if (sdkHistory.isEmpty()) {
                     model.generateContent(promptContent)
                 } else {
@@ -261,14 +275,29 @@ open class SatAiRepository {
         )
     }
 
-    private fun isAppCheckOrNetworkFailure(error: Throwable): Boolean {
+    private fun isAppCheckFailure(error: Throwable): Boolean {
         val msg = error.localizedMessage.orEmpty()
         return msg.contains("App Check", ignoreCase = true) ||
+            msg.contains("AppCheck", ignoreCase = true) ||
             msg.contains("attestation", ignoreCase = true) ||
-            msg.contains("403") ||
-            msg.contains("Unable to resolve host", ignoreCase = true) ||
+            msg.contains("token is invalid", ignoreCase = true) ||
+            NON_FAILOVER_HTTP_REGEX.containsMatchIn(msg) && msg.contains("403")
+    }
+
+    private fun isNonTransientFailure(error: Throwable): Boolean {
+        val msg = error.localizedMessage.orEmpty()
+        if (isAppCheckFailure(error)) return true
+        if (msg.contains("Unable to resolve host", ignoreCase = true) ||
             msg.contains("Failed to connect", ignoreCase = true) ||
             msg.contains("network", ignoreCase = true)
+        ) {
+            return true
+        }
+        return error !is TimeoutCancellationException &&
+            error !is RequestTimeoutException &&
+            error !is QuotaExceededException &&
+            NON_FAILOVER_HTTP_REGEX.containsMatchIn(msg) &&
+            !TRANSIENT_HTTP_REGEX.containsMatchIn(msg)
     }
 
     open suspend fun sendMessageStreaming(
@@ -286,8 +315,8 @@ open class SatAiRepository {
                 text(userPrompt.ifBlank { "Please analyze the attached image." })
             }
 
-            // Build an ordered list of model candidates so grounding tool or Blaze-only model
-            // incompatibilities recover automatically to the standard non-billed model.
+            // Build ordered model failover candidates for transient timeouts, 429/503/504, or
+            // grounding/Blaze incompatibilities. App Check / HTTP 403 / 400 errors surface directly.
             val attempts = buildList {
                 add(mode to webGroundingEnabled)
                 if (webGroundingEnabled) {
@@ -299,23 +328,32 @@ open class SatAiRepository {
                         add(SatAiMode.SMART to false)
                     }
                 }
+                if (mode != SatAiMode.FAST) {
+                    add(SatAiMode.FAST to false)
+                }
             }.distinct()
 
             var lastError: Exception? = null
             var succeededResult: SatAiStreamResult? = null
 
-            for ((attemptMode, attemptGrounding) in attempts) {
+            for ((index, candidate) in attempts.withIndex()) {
+                val (attemptMode, attemptGrounding) = candidate
+                val timeoutMs = if (index == 0) PRIMARY_TIMEOUT_MS else FALLBACK_TIMEOUT_MS
                 try {
                     val model = resolveModel(attemptMode, attemptGrounding)
                     succeededResult = executeInference(
                         model = model,
                         sdkHistory = sdkHistory,
                         promptContent = promptContent,
+                        timeoutMs = timeoutMs,
                         onPartialText = onPartialText
                     )
                     break
                 } catch (e: TimeoutCancellationException) {
-                    throw e
+                    currentCoroutineContext().ensureActive()
+                    lastError = e
+                    Log.w(TAG, "AI attempt timed out after ${timeoutMs}ms (mode=${attemptMode.modelName}, grounding=$attemptGrounding)")
+                    if (index == attempts.lastIndex) throw e
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -324,7 +362,7 @@ open class SatAiRepository {
                         TAG,
                         "AI attempt failed (mode=${attemptMode.modelName}, grounding=$attemptGrounding): ${e.localizedMessage}"
                     )
-                    if (isAppCheckOrNetworkFailure(e)) {
+                    if (isNonTransientFailure(e)) {
                         throw e
                     }
                 }
@@ -336,9 +374,9 @@ open class SatAiRepository {
                 throw (lastError ?: IllegalStateException("SAT Limited AI could not complete the request."))
             }
         } catch (e: TimeoutCancellationException) {
-            Log.e(TAG, "SAT Limited AI request timed out after ${AI_TIMEOUT_MS}ms", e)
+            Log.e(TAG, "SAT Limited AI request timed out after fallback attempts", e)
             Result.failure(
-                IllegalStateException("SAT Limited AI timed out after 60 seconds. Please try again.")
+                IllegalStateException("SAT Limited AI timed out. Please try again.")
             )
         } catch (e: CancellationException) {
             throw e
@@ -346,10 +384,9 @@ open class SatAiRepository {
             Log.e(TAG, "SAT Limited AI inference failed", e)
             val rawMessage = e.localizedMessage.orEmpty()
             val userFriendlyError = when {
-                rawMessage.contains("App Check", ignoreCase = true) ||
-                    rawMessage.contains("403") -> {
+                isAppCheckFailure(e) -> {
                     IllegalStateException(
-                        "App Check verification failed ($rawMessage). Make sure Google Play Services is enabled and retry."
+                        "App Check verification failed ($rawMessage). Ensure Google Play Services and automatic Date & Time are enabled, install the latest registered SAT Messenger build, and retry."
                     )
                 }
                 rawMessage.contains("Unable to resolve host", ignoreCase = true) ||
@@ -367,6 +404,9 @@ open class SatAiRepository {
 
     private companion object {
         const val TAG = "SatAiRepository"
-        const val AI_TIMEOUT_MS = 60_000L
+        const val PRIMARY_TIMEOUT_MS = 25_000L
+        const val FALLBACK_TIMEOUT_MS = 35_000L
+        val TRANSIENT_HTTP_REGEX = Regex("\\b(?:429|503|504)\\b")
+        val NON_FAILOVER_HTTP_REGEX = Regex("\\b(?:400|401|403)\\b")
     }
 }
