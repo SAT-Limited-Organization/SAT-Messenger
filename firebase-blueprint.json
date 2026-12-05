@@ -159,7 +159,7 @@
         "senderId": { "type": "string", "description": "UID of sender" },
         "senderName": { "type": "string", "description": "Display name of sender" },
         "text": { "type": "string", "description": "Text payload of message" },
-        "type": { "type": "string", "enum": ["text", "image", "file", "audio"], "description": "Content type" },
+        "type": { "type": "string", "enum": ["text", "image", "file", "audio", "video", "sticker", "gif"], "description": "Content type" },
         "attachmentUrl": { "type": "string", "description": "Optional media attachment URL or base64" },
         "replyToId": { "type": "string", "description": "Optional ID of message replied to" },
         "replyToText": { "type": "string", "description": "Optional snippet of quoted message" },
@@ -254,6 +254,7 @@
         "adminIds": { "type": "array", "description": "Community admins" },
         "memberIds": { "type": "array", "description": "Community members" },
         "subgroupChatIds": { "type": "array", "description": "Linked chat rooms under this community" },
+        "announcementsChatId": { "type": "string", "description": "Dedicated community announcements chat room ID" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Update timestamp" }
       },
@@ -273,6 +274,11 @@
         "calleeName": { "type": "string", "description": "Primary recipient display name" },
         "calleeAvatarUrl": { "type": "string", "description": "Optional callee avatar URL" },
         "participantIds": { "type": "array", "description": "Participant UIDs authorized to read/participate in this call" },
+        "callScope": { "type": "string", "enum": ["direct", "group", "community"], "description": "Whether call is 1:1 direct, group chat room, or community-wide" },
+        "groupTitle": { "type": "string", "description": "Display title for group or community call" },
+        "communityId": { "type": "string", "description": "Associated community ID when callScope is community" },
+        "activeParticipantIds": { "type": "array", "description": "UIDs currently joined in the call" },
+        "declinedParticipantIds": { "type": "array", "description": "UIDs in a group/community call who dismissed the incoming ring" },
         "callType": { "type": "string", "enum": ["audio", "video"], "description": "Call media modality" },
         "status": { "type": "string", "enum": ["ringing", "active", "ended", "declined", "missed"], "description": "Lifecycle state of the call" },
         "offerSdp": { "type": "string", "description": "WebRTC SDP offer payload" },
@@ -307,6 +313,21 @@
         "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp (FieldValue.serverTimestamp)" }
       },
       "required": ["id", "callId", "senderId", "role", "sdpMid", "sdpMLineIndex", "candidate", "participantIds", "createdAt"]
+    },
+    "CustomSticker": {
+      "title": "CustomSticker",
+      "description": "User-imported WhatsApp or device sticker synced with the user's linked phone number.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique custom sticker identifier" },
+        "userId": { "type": "string", "description": "Owner user ID matching Auth UID" },
+        "label": { "type": "string", "description": "Readable sticker label or file name" },
+        "imageUrl": { "type": "string", "description": "Encoded WebP, PNG, or GIF data URL" },
+        "sourceType": { "type": "string", "enum": ["whatsapp", "device", "share"], "description": "How the sticker was imported" },
+        "linkedPhoneNumber": { "type": "string", "description": "Optional phone number linked to the user's Sticker Vault" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp" }
+      },
+      "required": ["id", "userId", "label", "imageUrl", "sourceType", "createdAt"]
     }
   },
   "firestore": {
@@ -333,6 +354,10 @@
     "/users/{userId}/chatSessions/{chatId}": {
       "schema": { "$ref": "#/entities/ChatSession" },
       "description": "Per-user pinned chat session metadata"
+    },
+    "/users/{userId}/customStickers/{stickerId}": {
+      "schema": { "$ref": "#/entities/CustomSticker" },
+      "description": "Synced custom and WhatsApp stickers linked to user phone number"
     },
     "/chats/{chatId}": {
       "schema": { "$ref": "#/entities/Chat" },

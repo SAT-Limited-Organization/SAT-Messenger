@@ -435,6 +435,8 @@ class BackgroundNotificationWorker(
                     val preview = when (latest.type) {
                         "image" -> if (latest.text.isNotBlank()) "📷 ${latest.text}" else "📷 Photo"
                         "video" -> if (latest.text.isNotBlank()) "🎥 ${latest.text}" else "🎥 Video clip"
+                        "sticker" -> if (latest.text.isNotBlank()) "🎭 ${latest.text}" else "🎭 Sticker"
+                        "gif" -> if (latest.text.isNotBlank()) "🎞️ ${latest.text}" else "🎞️ GIF"
                         "file" -> "📎 ${latest.fileName ?: "Document"}"
                         "audio" -> "🎤 Voice message"
                         else -> latest.text
@@ -500,8 +502,7 @@ class BackgroundNotificationWorker(
             val ringingCalls = callsResult.snapshot?.toObjects(CallSession::class.java)
                 .orEmpty()
                 .filter { session ->
-                    session.calleeId == uid &&
-                        session.resolvedStatus() == CallStatus.RINGING &&
+                    session.shouldRingFor(uid) &&
                         !blockedIds.contains(session.callerId)
                 }
 
@@ -511,7 +512,7 @@ class BackgroundNotificationWorker(
                 if (isFreshCall && NotificationSyncPrefs.markCallNotifiedIfNew(context, uid, call.id)) {
                     notificationManager.showIncomingCallNotification(
                         callId = call.id,
-                        callerName = call.peerName(uid),
+                        callerName = call.displayTitle(uid),
                         isVideoCall = call.isVideoCall()
                     )
                 }

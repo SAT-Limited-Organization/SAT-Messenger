@@ -1,5 +1,7 @@
 package com.example.ui.screens.communities
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -20,6 +22,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -30,6 +33,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Close
@@ -39,6 +43,8 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -67,13 +73,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
+import com.example.R
+import com.example.data.model.CallSession
 import com.example.data.model.Chat
 import com.example.data.model.Community
 import com.example.data.model.UserProfile
@@ -82,6 +93,7 @@ import com.example.ui.components.rememberDecodedImageRequest
 import com.example.ui.theme.SatElectricBlue
 import com.example.ui.theme.SatErrorRed
 import com.example.ui.theme.SatNavyDark
+import com.example.ui.theme.SatOnlineGreen
 import com.example.ui.theme.SatTeal
 import com.example.util.MediaAttachmentHelper
 import kotlinx.coroutines.Dispatchers
@@ -102,11 +114,89 @@ fun CommunitiesScreen(
     onOpenJoinInvite: () -> Unit = {},
     onToggleCommunityAdmin: (communityId: String, targetUserId: String, makeAdmin: Boolean) -> Unit = { _, _, _ -> },
     onUpdateCommunityIcon: (communityId: String, iconUrl: String?) -> Unit = { _, _ -> },
+    calls: List<CallSession> = emptyList(),
+    onStartCommunityVoiceCall: ((Community) -> Unit)? = null,
+    onStartCommunityVideoCall: ((Community) -> Unit)? = null,
+    onJoinActiveCall: ((CallSession) -> Unit)? = null,
+    onAddCommunitySubgroup: ((Community, String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     var showCreateDialog by remember { mutableStateOf(false) }
     var activeAdminsCommunityId by remember { mutableStateOf<String?>(null) }
     var activeIconCommunityId by remember { mutableStateOf<String?>(null) }
+    var activeAddSubgroupCommunity by remember { mutableStateOf<Community?>(null) }
+    var newSubgroupTitle by remember { mutableStateOf("") }
+    var pendingCommunityCallRequest by remember { mutableStateOf<Pair<Community, Boolean>?>(null) }
+    var pendingJoinCallRequest by remember { mutableStateOf<CallSession?>(null) }
+
+    val callPermissionsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val pendingCommunity = pendingCommunityCallRequest
+        val pendingJoin = pendingJoinCallRequest
+        pendingCommunityCallRequest = null
+        pendingJoinCallRequest = null
+
+        val isVideo = pendingCommunity?.second ?: pendingJoin?.isVideoCall() ?: false
+        val micOk = results[Manifest.permission.RECORD_AUDIO]
+            ?: (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+        val camOk = !isVideo || (results[Manifest.permission.CAMERA]
+            ?: (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED))
+
+        if (micOk && camOk) {
+            if (pendingCommunity != null) {
+                val (community, video) = pendingCommunity
+                if (video) onStartCommunityVideoCall?.invoke(community)
+                else onStartCommunityVoiceCall?.invoke(community)
+            } else if (pendingJoin != null) {
+                onJoinActiveCall?.invoke(pendingJoin)
+            }
+        } else {
+            Toast.makeText(
+                context,
+                if (isVideo) "Microphone and camera permissions are required for video calls."
+                else "Microphone permission is required for voice calls.",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    val launchCommunityCall: (Community, Boolean) -> Unit = { community, isVideo ->
+        val missing = buildList {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                add(Manifest.permission.RECORD_AUDIO)
+            }
+            if (isVideo && ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                add(Manifest.permission.CAMERA)
+            }
+        }
+        if (missing.isEmpty()) {
+            if (isVideo) onStartCommunityVideoCall?.invoke(community)
+            else onStartCommunityVoiceCall?.invoke(community)
+        } else {
+            pendingCommunityCallRequest = community to isVideo
+            callPermissionsLauncher.launch(missing.toTypedArray())
+        }
+    }
+
+    val launchJoinActiveCall: (CallSession) -> Unit = { session ->
+        val isVideo = session.isVideoCall()
+        val missing = buildList {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                add(Manifest.permission.RECORD_AUDIO)
+            }
+            if (isVideo && ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                add(Manifest.permission.CAMERA)
+            }
+        }
+        if (missing.isEmpty()) {
+            onJoinActiveCall?.invoke(session)
+        } else {
+            pendingJoinCallRequest = session
+            callPermissionsLauncher.launch(missing.toTypedArray())
+        }
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
     Scaffold(
@@ -333,29 +423,175 @@ fun CommunitiesScreen(
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(12.dp))
+                            val ongoingCommunityCall = calls.firstOrNull { call ->
+                                !call.isTerminal() &&
+                                    call.isCommunityCall() &&
+                                    call.communityId == community.id
+                            }
+
+                            if (isMember && (onStartCommunityVoiceCall != null || onStartCommunityVideoCall != null)) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                if (ongoingCommunityCall != null && onJoinActiveCall != null) {
+                                    Surface(
+                                        onClick = { launchJoinActiveCall(ongoingCommunityCall) },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = SatOnlineGreen.copy(alpha = 0.16f),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("community_join_call_banner_${community.id}")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = if (ongoingCommunityCall.isVideoCall()) Icons.Default.Videocam else Icons.Default.Call,
+                                                contentDescription = null,
+                                                tint = SatOnlineGreen,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = if (ongoingCommunityCall.isVideoCall()) "Community Video Call Live" else "Community Voice Call Live",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = SatOnlineGreen
+                                                )
+                                                val activeCount = ongoingCommunityCall.activeParticipantIds.size.coerceAtLeast(1)
+                                                Text(
+                                                    text = "$activeCount active • Tap to join",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Text(
+                                                text = stringResource(R.string.call_join_active),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = SatOnlineGreen
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                } else {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        if (onStartCommunityVoiceCall != null) {
+                                            OutlinedButton(
+                                                onClick = { launchCommunityCall(community, false) },
+                                                shape = RoundedCornerShape(12.dp),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("community_voice_call_${community.id}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Call,
+                                                    contentDescription = stringResource(R.string.call_community_voice_label),
+                                                    tint = SatOnlineGreen,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("Voice Call", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                            }
+                                        }
+                                        if (onStartCommunityVideoCall != null) {
+                                            OutlinedButton(
+                                                onClick = { launchCommunityCall(community, true) },
+                                                shape = RoundedCornerShape(12.dp),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("community_video_call_${community.id}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Videocam,
+                                                    contentDescription = stringResource(R.string.call_community_video_label),
+                                                    tint = SatElectricBlue,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("Video Call", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
                             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.15f))
                             Spacer(modifier = Modifier.height(6.dp))
 
-                            Text(
-                                text = "Subgroup Chat Rooms:",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = SatTeal,
-                                modifier = Modifier.padding(vertical = 4.dp)
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Subgroup Chat Rooms:",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = SatTeal,
+                                    modifier = Modifier.padding(vertical = 4.dp)
+                                )
+                                if (isCommunityAdmin && onAddCommunitySubgroup != null) {
+                                    TextButton(
+                                        onClick = {
+                                            newSubgroupTitle = ""
+                                            activeAddSubgroupCommunity = community
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        modifier = Modifier.testTag("community_add_subgroup_${community.id}")
+                                    ) {
+                                        Icon(imageVector = Icons.Default.Add, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Add Subgroup", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
 
-                            // Announcement Room (Default in every WhatsApp community)
+                            // Dedicated Announcements Room (synced in Firestore chatRooms)
+                            val resolvedAnnouncementChat = remember(community.id, community.announcementsChatId, community.subgroupChatIds, allChats) {
+                                val directById = community.announcementsChatId?.takeIf { it.isNotBlank() }?.let { annId ->
+                                    allChats.firstOrNull { it.id == annId }
+                                }
+                                val matchInSubgroups = allChats.firstOrNull { chat ->
+                                    chat.id in community.subgroupChatIds &&
+                                        chat.name?.contains("Announcements", ignoreCase = true) == true
+                                }
+                                val realId = community.announcementsChatId?.takeIf { it.isNotBlank() }
+                                    ?: directById?.id
+                                    ?: matchInSubgroups?.id
+                                directById ?: matchInSubgroups ?: realId?.let { id ->
+                                    Chat(
+                                        id = id,
+                                        type = "group",
+                                        name = "${community.name} - Announcements",
+                                        memberIds = community.memberIds,
+                                        adminIds = community.adminIds,
+                                        createdBy = community.creatorId
+                                    )
+                                }
+                            }
+
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        // Open announcement chat
-                                        val announcementChat = allChats.firstOrNull { it.name?.contains(community.name, ignoreCase = true) == true }
-                                            ?: Chat(id = "comm_${community.id}", type = "group", name = "📢 ${community.name} Announcements", memberIds = community.memberIds)
-                                        onOpenChat(announcementChat)
+                                        if (!isMember) {
+                                            onJoinCommunity(community.id)
+                                        }
+                                        if (resolvedAnnouncementChat != null) {
+                                            onOpenChat(resolvedAnnouncementChat)
+                                        } else if (isCommunityAdmin && onAddCommunitySubgroup != null) {
+                                            onAddCommunitySubgroup(community, "Announcements")
+                                        }
                                     }
-                                    .padding(vertical = 8.dp),
+                                    .padding(vertical = 8.dp)
+                                    .testTag("community_announcements_${community.id}"),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Box(
@@ -369,40 +605,67 @@ fun CommunitiesScreen(
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column {
                                     Text(text = "📢 Announcements", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
-                                    Text(text = "Official updates broadcast to community members", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(
+                                        text = resolvedAnnouncementChat?.lastMessageText?.takeIf { it.isNotBlank() }
+                                            ?: "Official updates broadcast to community members",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
 
-                            // Subgroup Rooms
-                            community.subgroupChatIds.forEach { subroomId ->
-                                val linkedChat = allChats.firstOrNull { it.id == subroomId }
-                                val subroomName = linkedChat?.name ?: "Group Room"
+                            // Subgroup Rooms (excluding dedicated announcements room if separate)
+                            community.subgroupChatIds
+                                .filter { it.isNotBlank() && it != community.announcementsChatId }
+                                .forEach { subroomId ->
+                                    val linkedChat = allChats.firstOrNull { it.id == subroomId }
+                                    val subroomName = linkedChat?.name?.takeIf { it.isNotBlank() } ?: "Community Group Room"
 
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            linkedChat?.let { onOpenChat(it) }
-                                                ?: onOpenChat(Chat(id = subroomId, type = "group", name = subroomName, memberIds = community.memberIds))
-                                        }
-                                        .padding(vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(
+                                    Row(
                                         modifier = Modifier
-                                            .size(34.dp)
-                                            .background(SatElectricBlue.copy(alpha = 0.15f), CircleShape),
-                                        contentAlignment = Alignment.Center
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                if (!isMember) {
+                                                    onJoinCommunity(community.id)
+                                                }
+                                                linkedChat?.let { onOpenChat(it) }
+                                                    ?: onOpenChat(
+                                                        Chat(
+                                                            id = subroomId,
+                                                            type = "group",
+                                                            name = subroomName,
+                                                            memberIds = (community.memberIds + currentUserId).distinct(),
+                                                            adminIds = community.adminIds,
+                                                            createdBy = community.creatorId
+                                                        )
+                                                    )
+                                            }
+                                            .padding(vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(imageVector = Icons.Default.ChatBubbleOutline, contentDescription = null, tint = SatElectricBlue, modifier = Modifier.size(16.dp))
-                                    }
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Column {
-                                        Text(text = subroomName, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyMedium)
-                                        Text(text = linkedChat?.lastMessageText ?: "Tap to join discussion", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .background(SatElectricBlue.copy(alpha = 0.15f), CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(imageVector = Icons.Default.ChatBubbleOutline, contentDescription = null, tint = SatElectricBlue, modifier = Modifier.size(16.dp))
+                                        }
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column {
+                                            Text(text = subroomName, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyMedium)
+                                            Text(
+                                                text = linkedChat?.lastMessageText ?: if (isMember) "Tap to open discussion" else "Tap to join community & chat",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                 }
-                            }
                         }
                     }
                 }
@@ -466,6 +729,46 @@ fun CommunitiesScreen(
                     onCreateCommunity(name, desc, subgroups)
                 }
                 showCreateDialog = false
+            }
+        )
+    }
+
+    activeAddSubgroupCommunity?.let { targetCommunity ->
+        AlertDialog(
+            onDismissRequest = { activeAddSubgroupCommunity = null },
+            title = { Text("Add Subgroup to ${targetCommunity.name}") },
+            text = {
+                OutlinedTextField(
+                    value = newSubgroupTitle,
+                    onValueChange = { newSubgroupTitle = it },
+                    label = { Text("Subgroup Room Name") },
+                    placeholder = { Text("e.g. Hardware Team, Support") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("add_community_subgroup_input")
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val trimmed = newSubgroupTitle.trim()
+                        if (trimmed.isNotBlank()) {
+                            onAddCommunitySubgroup?.invoke(targetCommunity, trimmed)
+                            activeAddSubgroupCommunity = null
+                        }
+                    },
+                    enabled = newSubgroupTitle.trim().isNotBlank(),
+                    modifier = Modifier.testTag("confirm_add_community_subgroup_button")
+                ) {
+                    Text("Create Room")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { activeAddSubgroupCommunity = null }) {
+                    Text("Cancel")
+                }
             }
         )
     }
@@ -784,13 +1087,17 @@ private fun CreateCommunityDialog(
         }
     }
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
         Surface(
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 6.dp,
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 520.dp)
                 .padding(vertical = 16.dp)
         ) {
             Column(
@@ -867,7 +1174,9 @@ private fun CreateCommunityDialog(
                     placeholder = { Text("e.g. SAT Flight Software Division") },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("create_community_name_input")
                 )
 
                 Spacer(modifier = Modifier.height(10.dp))
@@ -881,6 +1190,7 @@ private fun CreateCommunityDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(90.dp)
+                        .testTag("create_community_desc_input")
                 )
 
                 Spacer(modifier = Modifier.height(14.dp))
@@ -913,17 +1223,23 @@ private fun CreateCommunityDialog(
                         placeholder = { Text("Add subgroup room...") },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("create_community_subgroup_input")
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     IconButton(
                         onClick = {
-                            if (newSubgroupName.isNotBlank()) {
-                                subgroups.add(newSubgroupName.trim())
+                            val cleanSub = newSubgroupName.trim()
+                            if (cleanSub.isNotBlank() && subgroups.none { it.equals(cleanSub, ignoreCase = true) }) {
+                                subgroups.add(cleanSub)
+                                newSubgroupName = ""
+                            } else {
                                 newSubgroupName = ""
                             }
                         },
-                        enabled = newSubgroupName.isNotBlank()
+                        enabled = newSubgroupName.trim().isNotBlank(),
+                        modifier = Modifier.testTag("create_community_add_subgroup_button")
                     ) {
                         Icon(imageVector = Icons.Default.Add, contentDescription = "Add", tint = SatElectricBlue)
                     }
@@ -933,13 +1249,23 @@ private fun CreateCommunityDialog(
 
                 Button(
                     onClick = {
-                        onCreate(communityName, communityDesc.ifBlank { null }, communityIconUrl, subgroups.toList())
+                        onCreate(
+                            communityName.trim(),
+                            communityDesc.trim().ifBlank { null },
+                            communityIconUrl,
+                            subgroups.toList()
+                        )
                     },
-                    enabled = communityName.isNotBlank(),
+                    enabled = communityName.trim().isNotBlank(),
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("create_community_submit_button")
                 ) {
-                    Text("Create Community (${subgroups.size} groups)")
+                    Text(
+                        if (subgroups.isEmpty()) "Create Community"
+                        else "Create Community (${subgroups.size} groups)"
+                    )
                 }
             }
         }

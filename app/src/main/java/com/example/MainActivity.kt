@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -101,6 +102,7 @@ class MainActivity : ComponentActivity() {
     private val pendingNotificationNavTab = MutableStateFlow<MainNavTab?>(null)
     private val pendingDeepLinkUri = MutableStateFlow<String?>(null)
     private val pendingCallIntent = MutableStateFlow<Pair<String, String?>?>(null)
+    private val pendingSharedStickerUris = MutableStateFlow<List<Uri>>(emptyList())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -118,6 +120,9 @@ class MainActivity : ComponentActivity() {
             ?: intent?.getStringExtra("callId")
         initialCallId?.takeIf { it.isNotBlank() }?.let { callId ->
             pendingCallIntent.value = callId to intent?.getStringExtra(AppNotificationManager.EXTRA_CALL_ACTION)
+        }
+        extractSharedImageUris(intent).takeIf { it.isNotEmpty() }?.let { sharedUris ->
+            pendingSharedStickerUris.value = sharedUris
         }
 
         setContent {
@@ -201,7 +206,10 @@ class MainActivity : ComponentActivity() {
                 val activeCall by viewModel.activeCall.collectAsState()
                 val incomingCall by viewModel.incomingCall.collectAsState()
                 val callMediaState by viewModel.callMediaState.collectAsState()
+                val customStickers by viewModel.customStickers.collectAsState()
+                val isImportingStickers by viewModel.isImportingStickers.collectAsState()
                 val intentCallAction by pendingCallIntent.collectAsState()
+                val sharedStickerUris by pendingSharedStickerUris.collectAsState()
 
                 val snackbarHostState = remember { SnackbarHostState() }
                 val lifecycleOwner = LocalLifecycleOwner.current
@@ -620,6 +628,13 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                LaunchedEffect(sharedStickerUris, authState) {
+                    if (sharedStickerUris.isNotEmpty() && authState is AuthUiState.Authenticated) {
+                        viewModel.importCustomStickersFromUris(sharedStickerUris, sourceType = "share")
+                        pendingSharedStickerUris.value = emptyList()
+                    }
+                }
+
                 LaunchedEffect(toastMessage) {
                     toastMessage?.let {
                         Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
@@ -766,6 +781,45 @@ class MainActivity : ComponentActivity() {
                                         onDeleteCallLog = { callId ->
                                             viewModel.deleteCallLog(callId)
                                         },
+                                        onStartCommunityVoiceCall = { community ->
+                                            viewModel.startCommunityCall(community, isVideo = false)
+                                        },
+                                        onStartCommunityVideoCall = { community ->
+                                            viewModel.startCommunityCall(community, isVideo = true)
+                                        },
+                                        onJoinActiveCall = { session ->
+                                            viewModel.joinOngoingCall(session)
+                                        },
+                                        onAddCommunitySubgroup = { community, subgroupName ->
+                                            viewModel.addCommunitySubgroup(community, subgroupName)
+                                        },
+                                        onRedialGroupOrCommunityCall = { session, isVideo ->
+                                            if (!session.isTerminal()) {
+                                                viewModel.joinOngoingCall(session)
+                                            } else if (session.isCommunityCall()) {
+                                                val targetComm = communities.firstOrNull {
+                                                    it.id == (session.communityId ?: session.calleeId)
+                                                } ?: com.example.data.model.Community(
+                                                    id = session.communityId ?: session.calleeId,
+                                                    name = session.displayTitle(uid),
+                                                    iconUrl = session.calleeAvatarUrl,
+                                                    memberIds = session.participantIds,
+                                                    announcementsChatId = session.chatId
+                                                )
+                                                viewModel.startCommunityCall(targetComm, isVideo)
+                                            } else {
+                                                val targetChat = chats.firstOrNull {
+                                                    it.id == (session.chatId ?: session.calleeId)
+                                                } ?: com.example.data.model.Chat(
+                                                    id = session.chatId ?: session.calleeId,
+                                                    type = "group",
+                                                    name = session.displayTitle(uid),
+                                                    iconUrl = session.calleeAvatarUrl,
+                                                    memberIds = session.participantIds
+                                                )
+                                                viewModel.startGroupCall(targetChat, isVideo)
+                                            }
+                                        },
                                         requestedNavTab = intentNavTab,
                                         onNavTabConsumed = { pendingNotificationNavTab.value = null }
                                     )
@@ -773,6 +827,14 @@ class MainActivity : ComponentActivity() {
 
                                 ScreenState.CONVERSATION -> {
                                     activeChat?.let { chat ->
+                                        val activeRoomCall = if (chat.type == "group") {
+                                            calls.firstOrNull { call ->
+                                                !call.isTerminal() &&
+                                                    call.isGroupOrCommunityCall() &&
+                                                    call.chatId == chat.id &&
+                                                    !call.activeParticipantIds.contains(uid)
+                                            }
+                                        } else null
                                         ChatScreen(
                                             chat = chat,
                                             currentUserId = uid,
@@ -829,12 +891,28 @@ class MainActivity : ComponentActivity() {
                                             onTogglePinChat = { isPinned ->
                                                 viewModel.setChatPinned(chat.id, isPinned)
                                             },
-                                            onStartVoiceCall = if (chat.type != "group") {
-                                                { viewModel.startCallFromActiveChat(isVideo = false) }
+                                            onStartVoiceCall = { viewModel.startCallFromActiveChat(isVideo = false) },
+                                            onStartVideoCall = { viewModel.startCallFromActiveChat(isVideo = true) },
+                                            activeGroupCall = activeRoomCall,
+                                            onJoinActiveCall = { session -> viewModel.joinOngoingCall(session) },
+                                            onAddGroupMembers = if (chat.type == "group") { memberIds ->
+                                                viewModel.addMembersToGroupChat(chat.id, memberIds)
                                             } else null,
-                                            onStartVideoCall = if (chat.type != "group") {
-                                                { viewModel.startCallFromActiveChat(isVideo = true) }
-                                            } else null
+                                            customStickers = customStickers,
+                                            linkedPhoneNumber = userProfile?.phoneNumber,
+                                            isImportingStickers = isImportingStickers,
+                                            onLinkPhoneNumberForStickers = { rawPhone ->
+                                                viewModel.linkPhoneNumberForStickers(rawPhone)
+                                            },
+                                            onImportWhatsAppStickers = { uris ->
+                                                viewModel.importCustomStickersFromUris(uris, sourceType = "whatsapp")
+                                            },
+                                            onDeleteCustomSticker = { stickerId ->
+                                                viewModel.deleteCustomSticker(stickerId)
+                                            },
+                                            onSyncWhatsAppStickerVault = {
+                                                viewModel.syncWhatsAppStickerVault()
+                                            }
                                         )
                                     } ?: run {
                                         viewModel.navigateTo(ScreenState.CHATS)
@@ -1271,6 +1349,29 @@ class MainActivity : ComponentActivity() {
         val deepUri = intent.data?.toString()
         if (!deepUri.isNullOrBlank()) {
             pendingDeepLinkUri.value = deepUri
+        }
+        extractSharedImageUris(intent).takeIf { it.isNotEmpty() }?.let { sharedUris ->
+            pendingSharedStickerUris.value = sharedUris
+        }
+    }
+
+    private fun extractSharedImageUris(intent: Intent?): List<Uri> {
+        if (intent == null) return emptyList()
+        val mime = intent.type.orEmpty().lowercase()
+        if (mime.isNotBlank() && !mime.startsWith("image/") && mime != "*/*") {
+            return emptyList()
+        }
+        return when (intent.action) {
+            Intent.ACTION_SEND -> {
+                listOfNotNull(
+                    IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+                )
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+                    .orEmpty()
+            }
+            else -> emptyList()
         }
     }
 }

@@ -10,6 +10,10 @@ const {
 test("formatMessagePreview handles media and voice note types", () => {
   assert.equal(formatMessagePreview({ type: "image", text: "" }), "📷 Photo");
   assert.equal(formatMessagePreview({ type: "video", text: "Demo" }), "🎥 Demo");
+  assert.equal(formatMessagePreview({ type: "sticker", text: "" }), "🎭 Sticker");
+  assert.equal(formatMessagePreview({ type: "sticker", text: "Ship It" }), "🎭 Ship It");
+  assert.equal(formatMessagePreview({ type: "gif", text: "" }), "🎞️ GIF");
+  assert.equal(formatMessagePreview({ type: "gif", text: "Rocket Launch" }), "🎞️ Rocket Launch");
   assert.equal(formatMessagePreview({ type: "file", fileName: "spec.pdf" }), "📎 spec.pdf");
   assert.equal(formatMessagePreview({ type: "audio" }), "🎤 Voice message");
   assert.equal(formatMessagePreview({ type: "text", text: "Hello team" }), "Hello team");

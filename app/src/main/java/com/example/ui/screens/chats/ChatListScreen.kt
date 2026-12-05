@@ -198,6 +198,11 @@ fun ChatListScreen(
     onStartVoiceCallWithUser: ((UserProfile) -> Unit)? = null,
     onStartVideoCallWithUser: ((UserProfile) -> Unit)? = null,
     onDeleteCallLog: ((String) -> Unit)? = null,
+    onStartCommunityVoiceCall: ((Community) -> Unit)? = null,
+    onStartCommunityVideoCall: ((Community) -> Unit)? = null,
+    onJoinActiveCall: ((CallSession) -> Unit)? = null,
+    onAddCommunitySubgroup: ((Community, String) -> Unit)? = null,
+    onRedialGroupOrCommunityCall: ((CallSession, Boolean) -> Unit)? = null,
     requestedNavTab: MainNavTab? = null,
     onNavTabConsumed: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -406,8 +411,15 @@ fun ChatListScreen(
 
                 val missedCallsCount = remember(calls, currentUserId) {
                     calls.count { session ->
-                        session.calleeId == currentUserId &&
-                            (session.resolvedStatus() == CallStatus.MISSED || session.resolvedStatus() == CallStatus.DECLINED)
+                        val st = session.resolvedStatus()
+                        if (session.isGroupOrCommunityCall()) {
+                            session.callerId != currentUserId &&
+                                !session.activeParticipantIds.contains(currentUserId) &&
+                                (st == CallStatus.MISSED || st == CallStatus.DECLINED || session.declinedParticipantIds.contains(currentUserId))
+                        } else {
+                            session.calleeId == currentUserId &&
+                                (st == CallStatus.MISSED || st == CallStatus.DECLINED)
+                        }
                     }
                 }
 
@@ -587,6 +599,7 @@ fun ChatListScreen(
                         onStartVoiceCall = { user -> onStartVoiceCallWithUser?.invoke(user) },
                         onStartVideoCall = { user -> onStartVideoCallWithUser?.invoke(user) },
                         onDeleteCallLog = onDeleteCallLog,
+                        onRedialGroupOrCommunityCall = onRedialGroupOrCommunityCall,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -646,6 +659,11 @@ fun ChatListScreen(
                         onOpenJoinInvite = onOpenJoinInvite,
                         onToggleCommunityAdmin = onToggleCommunityAdmin,
                         onUpdateCommunityIcon = onUpdateCommunityIcon,
+                        calls = calls,
+                        onStartCommunityVoiceCall = onStartCommunityVoiceCall,
+                        onStartCommunityVideoCall = onStartCommunityVideoCall,
+                        onJoinActiveCall = onJoinActiveCall,
+                        onAddCommunitySubgroup = onAddCommunitySubgroup,
                         modifier = Modifier.fillMaxSize()
                     )
                 }

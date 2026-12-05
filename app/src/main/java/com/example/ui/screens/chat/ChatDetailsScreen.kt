@@ -55,9 +55,11 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -74,6 +76,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -124,6 +127,7 @@ fun ChatDetailsScreen(
     onClearChat: (() -> Unit)? = null,
     onDeleteChat: (() -> Unit)? = null,
     onAddParticipants: (() -> Unit)? = null,
+    onAddGroupMembers: ((List<String>) -> Unit)? = null,
     onShareGroupInvite: (() -> Unit)? = null,
     onToggleGroupAdmin: ((targetUserId: String, makeAdmin: Boolean) -> Unit)? = null,
     onUpdateGroupIcon: ((String?) -> Unit)? = null,
@@ -190,6 +194,9 @@ fun ChatDetailsScreen(
     var participantSearch by remember { mutableStateOf("") }
     var showClearConfirm by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showAddMembersDialog by remember { mutableStateOf(false) }
+    var addMembersQuery by remember { mutableStateOf("") }
+    val selectedNewMemberIds = remember { mutableStateListOf<String>() }
 
     val sharedMedia = remember(messages) {
         messages.filter { !it.attachmentUrl.isNullOrBlank() || it.type == "image" }
@@ -417,7 +424,7 @@ fun ChatDetailsScreen(
                                     if (onStartVoiceCall != null) {
                                         onStartVoiceCall()
                                     } else {
-                                        Toast.makeText(context, "Voice calls are available in 1-on-1 chats.", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, "Voice calling is unavailable right now.", Toast.LENGTH_SHORT).show()
                                     }
                                 }
                             )
@@ -429,7 +436,7 @@ fun ChatDetailsScreen(
                                     if (onStartVideoCall != null) {
                                         onStartVideoCall()
                                     } else {
-                                        Toast.makeText(context, "Video calls are available in 1-on-1 chats.", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, "Video calling is unavailable right now.", Toast.LENGTH_SHORT).show()
                                     }
                                 }
                             )
@@ -781,9 +788,20 @@ fun ChatDetailsScreen(
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold
                                 )
-                                onAddParticipants?.let {
-                                    IconButton(onClick = it) {
-                                        Icon(imageVector = Icons.Default.PersonAdd, contentDescription = "Add", tint = SatElectricBlue)
+                                if (onAddGroupMembers != null || onAddParticipants != null) {
+                                    IconButton(
+                                        onClick = {
+                                            if (onAddGroupMembers != null) {
+                                                selectedNewMemberIds.clear()
+                                                addMembersQuery = ""
+                                                showAddMembersDialog = true
+                                            } else {
+                                                onAddParticipants?.invoke()
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("details_add_participants_button")
+                                    ) {
+                                        Icon(imageVector = Icons.Default.PersonAdd, contentDescription = "Add participants", tint = SatElectricBlue)
                                     }
                                 }
                             }
@@ -1068,6 +1086,120 @@ fun ChatDetailsScreen(
                 },
                 dismissButton = {
                     TextButton(onClick = { showDeleteConfirm = false }) {
+                        Text("Cancel")
+                    }
+                }
+            )
+        }
+
+        if (showAddMembersDialog && onAddGroupMembers != null) {
+            val candidateUsers = remember(directoryUsers, chat.memberIds, currentUserId, addMembersQuery) {
+                directoryUsers
+                    .filter { it.userId != currentUserId && !chat.memberIds.contains(it.userId) }
+                    .filter { u ->
+                        val q = addMembersQuery.trim()
+                        q.isBlank() ||
+                            u.displayName.contains(q, ignoreCase = true) ||
+                            u.email.contains(q, ignoreCase = true) ||
+                            (u.phoneNumber?.contains(q, ignoreCase = true) == true)
+                    }
+            }
+            AlertDialog(
+                onDismissRequest = { showAddMembersDialog = false },
+                title = { Text("Add Participants") },
+                text = {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(
+                            value = addMembersQuery,
+                            onValueChange = { addMembersQuery = it },
+                            placeholder = { Text("Search colleagues...") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        if (candidateUsers.isEmpty()) {
+                            Text(
+                                text = "All available directory colleagues are already in this group.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(240.dp)
+                            ) {
+                                items(candidateUsers, key = { it.userId }) { user ->
+                                    val checked = selectedNewMemberIds.contains(user.userId)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                if (checked) selectedNewMemberIds.remove(user.userId)
+                                                else selectedNewMemberIds.add(user.userId)
+                                            }
+                                            .padding(vertical = 6.dp)
+                                    ) {
+                                        Checkbox(
+                                            checked = checked,
+                                            onCheckedChange = { isChecked ->
+                                                if (isChecked) {
+                                                    if (!selectedNewMemberIds.contains(user.userId)) {
+                                                        selectedNewMemberIds.add(user.userId)
+                                                    }
+                                                } else {
+                                                    selectedNewMemberIds.remove(user.userId)
+                                                }
+                                            }
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        UserAvatar(
+                                            name = user.username,
+                                            avatarUrl = user.avatarUrl,
+                                            isOnline = user.isOnline,
+                                            size = 36.dp
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = user.username,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = user.email,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            val ids = selectedNewMemberIds.toList()
+                            showAddMembersDialog = false
+                            if (ids.isNotEmpty()) {
+                                onAddGroupMembers(ids)
+                            }
+                        },
+                        enabled = selectedNewMemberIds.isNotEmpty()
+                    ) {
+                        Text("Add (${selectedNewMemberIds.size})")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showAddMembersDialog = false }) {
                         Text("Cancel")
                     }
                 }

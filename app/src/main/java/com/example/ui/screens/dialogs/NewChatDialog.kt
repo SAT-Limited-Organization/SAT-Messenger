@@ -363,26 +363,29 @@ fun NewChatDialog(
                         onClick = {
                             if (onCreateGroupWithIcon != null) {
                                 onCreateGroupWithIcon(
-                                    groupName,
+                                    groupName.trim(),
                                     selectedGroupMembers.toList(),
-                                    groupDescription.ifBlank { null },
+                                    groupDescription.trim().ifBlank { null },
                                     groupIconUrl
                                 )
                             } else {
                                 onCreateGroup(
-                                    groupName,
+                                    groupName.trim(),
                                     selectedGroupMembers.toList(),
-                                    groupDescription.ifBlank { null }
+                                    groupDescription.trim().ifBlank { null }
                                 )
                             }
                         },
-                        enabled = groupName.isNotBlank() && selectedGroupMembers.isNotEmpty(),
+                        enabled = groupName.trim().isNotBlank(),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("create_group_button")
                     ) {
-                        Text("Create Group (${selectedGroupMembers.size} selected)")
+                        Text(
+                            if (selectedGroupMembers.isEmpty()) "Create Group"
+                            else "Create Group (${selectedGroupMembers.size} selected)"
+                        )
                     }
                 }
 

@@ -325,6 +325,7 @@ data class Community(
     val adminIds: List<String> = emptyList(),
     val memberIds: List<String> = emptyList(),
     val subgroupChatIds: List<String> = emptyList(),
+    val announcementsChatId: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -384,6 +385,9 @@ enum class CallStatus(val raw: String, val isTerminal: Boolean) {
 data class CallSession(
     val id: String = "",
     val chatId: String? = null,
+    val callScope: String = "direct", // "direct", "group", "community"
+    val groupTitle: String? = null,
+    val communityId: String? = null,
     val callerId: String = "",
     val callerName: String = "",
     val callerAvatarUrl: String? = null,
@@ -391,6 +395,8 @@ data class CallSession(
     val calleeName: String = "",
     val calleeAvatarUrl: String? = null,
     val participantIds: List<String> = emptyList(),
+    val activeParticipantIds: List<String> = emptyList(),
+    val declinedParticipantIds: List<String> = emptyList(),
     val callType: String = CallType.AUDIO.raw,
     val status: String = CallStatus.RINGING.raw,
     val offerSdp: String? = null,
@@ -415,9 +421,36 @@ data class CallSession(
 
     fun isVideoCall(): Boolean = resolvedCallType() == CallType.VIDEO
 
+    fun isGroupOrCommunityCall(): Boolean =
+        callScope.equals("group", ignoreCase = true) ||
+            callScope.equals("community", ignoreCase = true)
+
+    fun isCommunityCall(): Boolean = callScope.equals("community", ignoreCase = true)
+
     fun isParticipantMuted(userId: String): Boolean = mutedParticipantIds.contains(userId)
 
     fun isParticipantVideoDisabled(userId: String): Boolean = videoDisabledParticipantIds.contains(userId)
+
+    fun shouldRingFor(userId: String): Boolean {
+        if (userId.isBlank() || callerId == userId) return false
+        if (resolvedStatus() != CallStatus.RINGING) return false
+        return if (isGroupOrCommunityCall()) {
+            participantIds.contains(userId) &&
+                !declinedParticipantIds.contains(userId) &&
+                !activeParticipantIds.contains(userId)
+        } else {
+            calleeId == userId
+        }
+    }
+
+    fun displayTitle(currentUserId: String): String {
+        if (isGroupOrCommunityCall()) {
+            return groupTitle?.takeIf { it.isNotBlank() }
+                ?: calleeName.takeIf { it.isNotBlank() }
+                ?: if (isCommunityCall()) "Community Call" else "Group Call"
+        }
+        return peerName(currentUserId)
+    }
 
     fun peerId(currentUserId: String): String =
         if (callerId == currentUserId) calleeId else callerId
@@ -444,3 +477,13 @@ data class CallCandidate(
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
+@IgnoreExtraProperties
+data class CustomSticker(
+    val id: String = "",
+    val userId: String = "",
+    val label: String = "",
+    val imageUrl: String = "",
+    val sourceType: String = "whatsapp", // "whatsapp", "device", "share"
+    val linkedPhoneNumber: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)

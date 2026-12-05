@@ -7,6 +7,8 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.base.FirestoreEmulatorTestBase
 import com.example.data.model.AvailabilityStatus
+import com.example.data.model.CallStatus
+import com.example.data.model.CallType
 import com.example.data.model.FriendRequest
 import com.example.data.model.UserProfile
 import com.example.notifications.AppNotificationManager
@@ -963,6 +965,292 @@ class SatMessengerRepositoryRuleTest : FirestoreEmulatorTestBase() {
             }
             assertEquals("", clearedSnap.getString("token"))
             assertEquals(false, clearedSnap.getBoolean("notificationsEnabled"))
+        }
+    }
+
+    @Test
+    fun sendMessage_stickerAndGif_succeedsAndUpdatesChatPreview() {
+        runBlocking {
+            val aliceUid = signInTestUser(ALICE_EMAIL)
+            val bobUid = "bob_sticker_${System.currentTimeMillis()}"
+            val chatRepo = ChatRepository(firestore)
+
+            val chatRes = withTimeout(DEFAULT_TIMEOUT_MS) {
+                chatRepo.getOrCreateDirectChat(
+                    targetUserId = bobUid,
+                    targetUserName = "Bob Sticker",
+                    currentUserName = "Alice"
+                )
+            }
+            assertTrue("Expected chat creation to succeed", chatRes.isSuccess)
+            val chatId = chatRes.getOrThrow()
+
+            val stickerRes = withTimeout(DEFAULT_TIMEOUT_MS) {
+                chatRepo.sendMessage(
+                    chatId = chatId,
+                    senderName = "Alice",
+                    text = "",
+                    type = "sticker",
+                    attachmentUrl = "sat_sticker://sat_rocket",
+                    fileName = "Ship It"
+                )
+            }
+            assertTrue("Expected sticker message to succeed: ${stickerRes.exceptionOrNull()}", stickerRes.isSuccess)
+
+            val afterStickerChat = withTimeout(DEFAULT_TIMEOUT_MS) {
+                firestore.collection("chats").document(chatId).get().await()
+            }
+            assertEquals("🎭 Sticker", afterStickerChat.getString("lastMessageText"))
+
+            val gifRes = withTimeout(DEFAULT_TIMEOUT_MS) {
+                chatRepo.sendMessage(
+                    chatId = chatId,
+                    senderName = "Alice",
+                    text = "",
+                    type = "gif",
+                    attachmentUrl = "sat_gif://gif_rocket_launch",
+                    fileName = "Rocket Launch"
+                )
+            }
+            assertTrue("Expected GIF message to succeed: ${gifRes.exceptionOrNull()}", gifRes.isSuccess)
+
+            val afterGifChat = withTimeout(DEFAULT_TIMEOUT_MS) {
+                firestore.collection("chats").document(chatId).get().await()
+            }
+            assertEquals("🎞️ GIF", afterGifChat.getString("lastMessageText"))
+        }
+    }
+
+    @Test
+    fun customStickerVault_saveObserveAndDelete_withLinkedPhoneNumber() {
+        runBlocking {
+            val aliceUid = signInTestUser(ALICE_EMAIL)
+            val userRepo = UserRepository(firestore)
+
+            userRepo.saveProfile(
+                UserProfile(
+                    userId = aliceUid,
+                    displayName = "Alice Sticker",
+                    email = ALICE_EMAIL
+                )
+            )
+
+            val linkRes = withTimeout(DEFAULT_TIMEOUT_MS) {
+                userRepo.updateLinkedPhoneNumber("+1 555 234 5678")
+            }
+            assertTrue("Expected updateLinkedPhoneNumber to succeed: ${linkRes.exceptionOrNull()}", linkRes.isSuccess)
+            assertEquals("+1 555 234 5678", linkRes.getOrThrow())
+
+            val saveRes = withTimeout(DEFAULT_TIMEOUT_MS) {
+                userRepo.saveCustomSticker(
+                    label = "WhatsApp Wave",
+                    imageUrl = "data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=",
+                    sourceType = "whatsapp",
+                    linkedPhoneNumber = "+1 555 234 5678"
+                )
+            }
+            assertTrue("Expected saveCustomSticker to succeed: ${saveRes.exceptionOrNull()}", saveRes.isSuccess)
+            val savedSticker = saveRes.getOrThrow()
+
+            val observed = withTimeout(FLOW_TIMEOUT_MS) {
+                userRepo.observeCustomStickers(aliceUid).first { list -> list.any { it.id == savedSticker.id } }
+            }
+            val found = observed.first { it.id == savedSticker.id }
+            assertEquals("WhatsApp Wave", found.label)
+            assertEquals("whatsapp", found.sourceType)
+            assertEquals("+1 555 234 5678", found.linkedPhoneNumber)
+
+            val deleteRes = withTimeout(DEFAULT_TIMEOUT_MS) {
+                userRepo.deleteCustomSticker(savedSticker.id)
+            }
+            assertTrue("Expected deleteCustomSticker to succeed: ${deleteRes.exceptionOrNull()}", deleteRes.isSuccess)
+
+            val afterDelete = withTimeout(FLOW_TIMEOUT_MS) {
+                userRepo.observeCustomStickers(aliceUid).first { list -> list.none { it.id == savedSticker.id } }
+            }
+            assertTrue(afterDelete.none { it.id == savedSticker.id })
+        }
+    }
+
+    @Test
+    fun groupAndCommunityCreation_addMembersAndJoinSyncsLinkedRooms() {
+        runBlocking {
+            val bobUid = signInTestUser(BOB_EMAIL)
+            val aliceUid = signInTestUser(ALICE_EMAIL)
+            val chatRepo = ChatRepository(firestore)
+            val socialRepo = SocialFeaturesRepository(firestore)
+
+            // 1. Alice creates a group with 0 initial other members, then adds Bob
+            val soloGroupId = withTimeout(DEFAULT_TIMEOUT_MS) {
+                chatRepo.createGroupRoom(
+                    name = "Solo Ops Pod",
+                    description = "Flexible group test",
+                    selectedMemberIds = emptyList(),
+                    currentUserName = "Alice"
+                ).getOrThrow()
+            }
+            val addMembersRes = withTimeout(DEFAULT_TIMEOUT_MS) {
+                chatRepo.addMembersToGroup(soloGroupId, listOf(bobUid))
+            }
+            assertTrue("Expected addMembersToGroup to succeed: ${addMembersRes.exceptionOrNull()}", addMembersRes.isSuccess)
+
+            // 2. Alice creates a Community with dedicated Announcements + Subgroup room
+            val announcementsRoomId = withTimeout(DEFAULT_TIMEOUT_MS) {
+                chatRepo.createGroupRoom(
+                    name = "SAT Ops - Announcements",
+                    description = "Official community announcements",
+                    selectedMemberIds = emptyList(),
+                    currentUserName = "Alice"
+                ).getOrThrow()
+            }
+            val subgroupRoomId = withTimeout(DEFAULT_TIMEOUT_MS) {
+                chatRepo.createGroupRoom(
+                    name = "SAT Ops - Field Team",
+                    description = "Community subgroup room",
+                    selectedMemberIds = emptyList(),
+                    currentUserName = "Alice"
+                ).getOrThrow()
+            }
+            val communityId = withTimeout(DEFAULT_TIMEOUT_MS) {
+                socialRepo.createCommunity(
+                    name = "SAT Ops",
+                    description = "Enterprise community hub",
+                    iconUrl = null,
+                    subgroupChatIds = listOf(subgroupRoomId),
+                    announcementsChatId = announcementsRoomId
+                ).getOrThrow()
+            }
+
+            // 3. Bob joins the community and automatically gets access to linked rooms
+            signInTestUser(BOB_EMAIL)
+            val bobSocialRepo = SocialFeaturesRepository(firestore)
+            val bobChatRepo = ChatRepository(firestore)
+            val joinRes = withTimeout(DEFAULT_TIMEOUT_MS) {
+                bobSocialRepo.joinCommunity(communityId)
+            }
+            assertTrue("Expected joinCommunity to succeed: ${joinRes.exceptionOrNull()}", joinRes.isSuccess)
+
+            val bobRooms = withTimeout(FLOW_TIMEOUT_MS) {
+                bobChatRepo.observeUserChatRooms(bobUid).first { rooms ->
+                    val ids = rooms.map { it.id }.toSet()
+                    ids.containsAll(listOf(soloGroupId, announcementsRoomId, subgroupRoomId))
+                }
+            }
+            assertTrue(bobRooms.any { it.id == announcementsRoomId && it.memberIds.contains(bobUid) })
+            assertTrue(bobRooms.any { it.id == subgroupRoomId && it.memberIds.contains(bobUid) })
+
+            val communitySnap = withTimeout(DEFAULT_TIMEOUT_MS) {
+                firestore.collection("communities").document(communityId).get().await()
+            }
+            assertEquals(announcementsRoomId, communitySnap.getString("announcementsChatId"))
+            assertTrue((communitySnap.get("memberIds") as? List<*>)?.contains(bobUid) == true)
+            assertTrue(aliceUid != bobUid)
+        }
+    }
+
+    @Test
+    fun groupAndCommunityCalls_startLocalDeclineJoinLeaveAndEnd_succeeds() {
+        runBlocking {
+            val bobUid = signInTestUser(BOB_EMAIL)
+            val aliceUid = signInTestUser(ALICE_EMAIL)
+            val aliceCallRepo = CallRepository(firestore)
+
+            // 1. Group video call: Bob declines locally -> call stays ringing for others
+            val groupCall = withTimeout(DEFAULT_TIMEOUT_MS) {
+                aliceCallRepo.startGroupOrCommunityCall(
+                    targetId = "group_room_1",
+                    targetTitle = "Mission Control",
+                    targetAvatarUrl = null,
+                    participantIds = listOf(aliceUid, bobUid),
+                    callerName = "Alice",
+                    callerAvatarUrl = null,
+                    callType = CallType.VIDEO,
+                    callScope = "group",
+                    chatId = "group_room_1"
+                ).getOrThrow()
+            }
+            assertTrue(groupCall.isGroupOrCommunityCall())
+            assertTrue(groupCall.shouldRingFor(bobUid))
+            assertTrue(!groupCall.shouldRingFor(aliceUid))
+
+            signInTestUser(BOB_EMAIL)
+            val bobCallRepo = CallRepository(firestore)
+            val declineRes = withTimeout(DEFAULT_TIMEOUT_MS) {
+                bobCallRepo.declineGroupCall(groupCall.id)
+            }
+            assertTrue("Expected declineGroupCall to succeed: ${declineRes.exceptionOrNull()}", declineRes.isSuccess)
+
+            val afterDecline = withTimeout(FLOW_TIMEOUT_MS) {
+                bobCallRepo.observeUserCalls(bobUid).first { list ->
+                    list.firstOrNull { it.id == groupCall.id }?.declinedParticipantIds?.contains(bobUid) == true
+                }.first { it.id == groupCall.id }
+            }
+            assertEquals(CallStatus.RINGING, afterDecline.resolvedStatus())
+            assertTrue(!afterDecline.shouldRingFor(bobUid))
+
+            // 2. Community audio call: Bob joins -> Alice leaves -> call stays active for Bob -> Bob ends
+            signInTestUser(ALICE_EMAIL)
+            val commCall = withTimeout(DEFAULT_TIMEOUT_MS) {
+                aliceCallRepo.startGroupOrCommunityCall(
+                    targetId = "comm_1",
+                    targetTitle = "SAT Global Hub",
+                    targetAvatarUrl = null,
+                    participantIds = listOf(aliceUid, bobUid),
+                    callerName = "Alice",
+                    callerAvatarUrl = null,
+                    callType = CallType.AUDIO,
+                    callScope = "community",
+                    chatId = "comm_ann_1",
+                    communityId = "comm_1"
+                ).getOrThrow()
+            }
+            assertTrue(commCall.isCommunityCall())
+
+            signInTestUser(BOB_EMAIL)
+            val joinCallRes = withTimeout(DEFAULT_TIMEOUT_MS) {
+                bobCallRepo.joinGroupCall(commCall.id)
+            }
+            assertTrue("Expected joinGroupCall to succeed: ${joinCallRes.exceptionOrNull()}", joinCallRes.isSuccess)
+
+            val activeCommCall = withTimeout(FLOW_TIMEOUT_MS) {
+                bobCallRepo.observeUserCalls(bobUid).first { list ->
+                    val found = list.firstOrNull { it.id == commCall.id }
+                    found != null &&
+                        found.resolvedStatus() == CallStatus.ACTIVE &&
+                        found.activeParticipantIds.containsAll(listOf(aliceUid, bobUid))
+                }.first { it.id == commCall.id }
+            }
+
+            // Alice leaves while Bob stays active -> call stays ACTIVE with only Bob
+            signInTestUser(ALICE_EMAIL)
+            val aliceLeaveRes = withTimeout(DEFAULT_TIMEOUT_MS) {
+                aliceCallRepo.leaveOrEndGroupCall(commCall.id, activeCommCall, durationSeconds = 12)
+            }
+            assertTrue("Expected Alice leaveOrEndGroupCall to succeed: ${aliceLeaveRes.exceptionOrNull()}", aliceLeaveRes.isSuccess)
+
+            val remainingCommCall = withTimeout(FLOW_TIMEOUT_MS) {
+                aliceCallRepo.observeUserCalls(aliceUid).first { list ->
+                    val found = list.firstOrNull { it.id == commCall.id }
+                    found != null &&
+                        found.resolvedStatus() == CallStatus.ACTIVE &&
+                        !found.activeParticipantIds.contains(aliceUid) &&
+                        found.activeParticipantIds.contains(bobUid)
+                }.first { it.id == commCall.id }
+            }
+
+            // Last active participant Bob leaves -> call ends cleanly
+            signInTestUser(BOB_EMAIL)
+            val bobEndRes = withTimeout(DEFAULT_TIMEOUT_MS) {
+                bobCallRepo.leaveOrEndGroupCall(commCall.id, remainingCommCall, durationSeconds = 18)
+            }
+            assertTrue("Expected Bob final leaveOrEndGroupCall to succeed: ${bobEndRes.exceptionOrNull()}", bobEndRes.isSuccess)
+
+            val endedCommCall = withTimeout(FLOW_TIMEOUT_MS) {
+                bobCallRepo.observeUserCalls(bobUid).first { list ->
+                    list.firstOrNull { it.id == commCall.id }?.resolvedStatus() == CallStatus.ENDED
+                }.first { it.id == commCall.id }
+            }
+            assertEquals(18, endedCommCall.durationSeconds)
         }
     }
 

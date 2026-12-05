@@ -13,6 +13,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
@@ -417,38 +418,53 @@ class SocialFeaturesRepository(private val db: FirebaseFirestore) {
         name: String,
         description: String?,
         iconUrl: String?,
-        subgroupChatIds: List<String>
+        subgroupChatIds: List<String>,
+        announcementsChatId: String? = null
     ): Result<String> {
         val uid = requireUserId()
+        val cleanName = name.trim().take(100)
+        if (cleanName.isBlank()) {
+            return Result.failure(IllegalArgumentException("Community name cannot be empty."))
+        }
+        val cleanDesc = description?.trim()?.takeIf { it.isNotBlank() }?.take(500)
+        val cleanSubgroups = subgroupChatIds.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(100)
+        val cleanAnnouncementsId = announcementsChatId?.trim()?.takeIf { it.isNotBlank() }?.take(128)
         val communityId = UUID.randomUUID().toString()
         val inviteCode = InviteRepository.generateInviteCode("COM")
         val path = "communities/$communityId"
         return try {
             val payload = mutableMapOf<String, Any>(
                 "id" to communityId,
-                "name" to name.trim(),
+                "name" to cleanName,
                 "inviteCode" to inviteCode,
                 "creatorId" to uid,
                 "adminIds" to listOf(uid),
                 "memberIds" to listOf(uid),
-                "subgroupChatIds" to subgroupChatIds,
+                "subgroupChatIds" to cleanSubgroups,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            description?.takeIf { it.isNotBlank() }?.let { payload["description"] = it.trim() }
-            iconUrl?.takeIf { it.isNotBlank() }?.let { payload["iconUrl"] = it }
+            cleanDesc?.let { payload["description"] = it }
+            iconUrl?.trim()?.takeIf { it.isNotBlank() && it.length <= 500_000 }?.let {
+                payload["iconUrl"] = it
+            }
+            cleanAnnouncementsId?.let { payload["announcementsChatId"] = it }
 
             db.collection("communities").document(communityId).set(payload).await()
-            InviteRepository.createInviteDocument(
-                db = db,
-                code = inviteCode,
-                targetType = "community",
-                targetId = communityId,
-                targetName = name.trim(),
-                targetDescription = description?.trim(),
-                creatorId = uid
-            )
+            runCatching {
+                InviteRepository.createInviteDocument(
+                    db = db,
+                    code = inviteCode,
+                    targetType = "community",
+                    targetId = communityId,
+                    targetName = cleanName,
+                    targetDescription = cleanDesc,
+                    creatorId = uid
+                )
+            }
             Result.success(communityId)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
@@ -459,10 +475,61 @@ class SocialFeaturesRepository(private val db: FirebaseFirestore) {
         val uid = requireUserId()
         val path = "communities/$communityId"
         return try {
-            db.collection("communities").document(communityId)
-                .update("memberIds", FieldValue.arrayUnion(uid))
-                .await()
+            val docRef = db.collection("communities").document(communityId)
+            val snapshot = docRef.get().await()
+            if (!snapshot.exists()) {
+                return Result.failure(IllegalArgumentException("Community not found."))
+            }
+            docRef.update(
+                mapOf(
+                    "memberIds" to FieldValue.arrayUnion(uid),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            val subgroupIds = (snapshot.get("subgroupChatIds") as? List<*>)
+                ?.filterIsInstance<String>()
+                .orEmpty()
+            val announcementsId = snapshot.getString("announcementsChatId")?.takeIf { it.isNotBlank() }
+            val linkedRoomIds = (subgroupIds + listOfNotNull(announcementsId))
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .distinct()
+
+            for (roomId in linkedRoomIds) {
+                runCatching {
+                    db.collection("chatRooms").document(roomId).update(
+                        mapOf(
+                            "memberIds" to FieldValue.arrayUnion(uid),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addSubgroupToCommunity(communityId: String, chatRoomId: String): Result<Unit> {
+        requireUserId()
+        val path = "communities/$communityId"
+        val cleanRoomId = chatRoomId.trim()
+        if (cleanRoomId.isBlank()) return Result.success(Unit)
+        return try {
+            db.collection("communities").document(communityId).update(
+                mapOf(
+                    "subgroupChatIds" to FieldValue.arrayUnion(cleanRoomId),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)

@@ -11,6 +11,7 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
@@ -199,45 +200,59 @@ class ChatRepository(private val db: FirebaseFirestore) {
         iconUrl: String? = null
     ): Result<String> {
         val uid = requireUserId()
+        val cleanName = name.trim().take(100)
+        if (cleanName.isBlank()) {
+            return Result.failure(IllegalArgumentException("Group name cannot be empty."))
+        }
+        val cleanDesc = description?.trim()?.takeIf { it.isNotBlank() }?.take(500)
+        val cleanSender = currentUserName.trim()
+            .ifBlank { auth.currentUser?.displayName?.takeIf { it.isNotBlank() } ?: "SAT Member" }
+            .take(100)
+        val cleanLastMsg = "$cleanSender created group room \"$cleanName\"".take(5000)
+
         val roomId = UUID.randomUUID().toString()
         val inviteCode = InviteRepository.generateInviteCode("GRP")
         val path = "chatRooms/$roomId"
-        val allMembers = (selectedMemberIds + uid).distinct()
+        val allMembers = (selectedMemberIds.map { it.trim() }.filter { it.isNotBlank() } + uid)
+            .distinct()
+            .take(200)
 
         return try {
             val payload = mutableMapOf<String, Any>(
                 "id" to roomId,
-                "name" to name.trim(),
+                "name" to cleanName,
                 "inviteCode" to inviteCode,
                 "memberIds" to allMembers,
                 "adminIds" to listOf(uid),
                 "createdBy" to uid,
-                "lastMessageText" to "$currentUserName created group room \"$name\"",
+                "lastMessageText" to cleanLastMsg,
                 "lastSenderId" to uid,
-                "lastSenderName" to currentUserName,
+                "lastSenderName" to cleanSender,
                 "isTyping" to emptyMap<String, Boolean>(),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp(),
                 "lastTimestamp" to FieldValue.serverTimestamp()
             )
-            description?.let {
-                if (it.isNotBlank()) payload["description"] = it.trim()
-            }
-            iconUrl?.trim()?.takeIf { it.isNotBlank() }?.let {
+            cleanDesc?.let { payload["description"] = it }
+            iconUrl?.trim()?.takeIf { it.isNotBlank() && it.length <= 500_000 }?.let {
                 payload["iconUrl"] = it
             }
 
             db.collection("chatRooms").document(roomId).set(payload).await()
-            InviteRepository.createInviteDocument(
-                db = db,
-                code = inviteCode,
-                targetType = "group",
-                targetId = roomId,
-                targetName = name.trim(),
-                targetDescription = description?.trim(),
-                creatorId = uid
-            )
+            runCatching {
+                InviteRepository.createInviteDocument(
+                    db = db,
+                    code = inviteCode,
+                    targetType = "group",
+                    targetId = roomId,
+                    targetName = cleanName,
+                    targetDescription = cleanDesc,
+                    creatorId = uid
+                )
+            }
             Result.success(roomId)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
             Result.failure(e)
@@ -325,6 +340,8 @@ class ChatRepository(private val db: FirebaseFirestore) {
             val previewText = when (type) {
                 "image" -> if (text.isNotBlank()) "📷 $text" else "📷 Photo"
                 "video" -> if (text.isNotBlank()) "🎬 $text" else "🎬 Video"
+                "sticker" -> if (text.isNotBlank()) "🎭 $text" else "🎭 Sticker"
+                "gif" -> if (text.isNotBlank()) "🎞️ $text" else "🎞️ GIF"
                 "file" -> if (!fileName.isNullOrBlank()) "📎 $fileName" else if (text.isNotBlank()) "📎 $text" else "📎 Attachment"
                 "audio" -> if (durationSeconds != null && durationSeconds > 0) {
                     val mins = durationSeconds / 60
@@ -585,6 +602,28 @@ class ChatRepository(private val db: FirebaseFirestore) {
                 )
             ).await()
             Result.success(Unit)
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addMembersToGroup(chatId: String, newMemberIds: List<String>): Result<Unit> {
+        requireUserId()
+        val cleanIds = newMemberIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (cleanIds.isEmpty()) return Result.success(Unit)
+        val collection = resolveChatCollection(chatId)
+        val path = "$collection/$chatId"
+        return try {
+            db.collection(collection).document(chatId).update(
+                mapOf(
+                    "memberIds" to FieldValue.arrayUnion(*cleanIds.toTypedArray()),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)

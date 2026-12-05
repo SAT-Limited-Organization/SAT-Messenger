@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -19,6 +20,7 @@ import com.example.data.model.CallSession
 import com.example.data.model.CallStatus
 import com.example.data.model.CallType
 import com.example.data.model.Chat
+import com.example.data.model.Community
 import com.example.data.model.Message
 import com.example.data.model.UserProfile
 import com.example.ui.screens.calls.ActiveCallScreen
@@ -26,6 +28,8 @@ import com.example.ui.screens.calls.CallsHistoryScreen
 import com.example.ui.screens.calls.IncomingCallOverlay
 import com.example.ui.screens.chat.ChatScreen
 import com.example.ui.screens.chats.ChatListScreen
+import com.example.ui.screens.communities.CommunitiesScreen
+import com.example.ui.screens.dialogs.NewChatDialog
 import com.example.ui.theme.SATMessengerTheme
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
@@ -452,5 +456,223 @@ class SearchAndCallingUiTest {
         assertTrue(requested.contains(Manifest.permission.MODIFY_AUDIO_SETTINGS))
         assertFalse(requested.contains("android.permission.READ_EXTERNAL_STORAGE"))
         assertFalse(requested.contains("android.permission.READ_MEDIA_IMAGES"))
+    }
+
+    @Test
+    fun newChatDialog_createsGroupEvenWithZeroSelectedMembers() {
+        var createdName: String? = null
+        var createdMembers: List<String>? = null
+
+        composeRule.setContent {
+            SATMessengerTheme {
+                NewChatDialog(
+                    users = emptyList(),
+                    onDismiss = {},
+                    onSelectUser = {},
+                    onCreateGroup = { name, members, _ ->
+                        createdName = name
+                        createdMembers = members
+                    }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("New Group").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("group_name_input").performTextInput("Telemetry Command")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("create_group_button")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("Telemetry Command", createdName)
+        assertEquals(emptyList<String>(), createdMembers)
+    }
+
+    @Test
+    fun chatScreen_groupChatShowsVoiceVideoButtonsAndLiveJoinBanner() {
+        var voiceStarted = false
+        var videoStarted = false
+        var joinedCallId: String? = null
+
+        val groupChat = Chat(
+            id = "grp_call_1",
+            type = "group",
+            name = "Launch Ops Room",
+            memberIds = listOf("u1", "u2", "u3")
+        )
+        val liveCall = CallSession(
+            id = "call_grp_live",
+            chatId = "grp_call_1",
+            callScope = "group",
+            groupTitle = "Launch Ops Room",
+            callerId = "u2",
+            callerName = "Bob",
+            calleeId = "grp_call_1",
+            participantIds = listOf("u1", "u2", "u3"),
+            activeParticipantIds = listOf("u2", "u3"),
+            callType = CallType.VIDEO.raw,
+            status = CallStatus.ACTIVE.raw
+        )
+
+        composeRule.setContent {
+            SATMessengerTheme {
+                ChatScreen(
+                    chat = groupChat,
+                    currentUserId = "u1",
+                    messages = emptyList(),
+                    registeredUsers = emptyList(),
+                    replyingTo = null,
+                    onBack = {},
+                    onSendMessage = { _, _, _ -> },
+                    onSwitchUser = {},
+                    onSetReplyingTo = {},
+                    onDeleteMessage = {},
+                    onBlockUser = { _, _ -> },
+                    onReportUser = { _, _ -> },
+                    onStartVoiceCall = { voiceStarted = true },
+                    onStartVideoCall = { videoStarted = true },
+                    activeGroupCall = liveCall,
+                    onJoinActiveCall = { joinedCallId = it.id }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("chat_voice_call_button").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("chat_video_call_button").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("chat_active_group_call_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat_join_group_call_button").assertIsDisplayed().performClick()
+
+        assertTrue(voiceStarted)
+        assertTrue(videoStarted)
+        assertEquals("call_grp_live", joinedCallId)
+    }
+
+    @Test
+    fun communitiesScreen_rendersCommunityCallButtonsAndCreateDialog() {
+        var voiceCommId: String? = null
+        var videoCommId: String? = null
+        var createdCommName: String? = null
+
+        val community = Community(
+            id = "comm_test_1",
+            name = "SAT Engineering",
+            description = "All engineering pods",
+            creatorId = "u1",
+            adminIds = listOf("u1"),
+            memberIds = listOf("u1", "u2"),
+            announcementsChatId = "ann_1"
+        )
+
+        composeRule.setContent {
+            SATMessengerTheme {
+                CommunitiesScreen(
+                    currentUserId = "u1",
+                    communities = listOf(community),
+                    allChats = emptyList(),
+                    onOpenChat = {},
+                    onCreateCommunity = { name, _, _ -> createdCommName = name },
+                    onJoinCommunity = {},
+                    onStartCommunityVoiceCall = { voiceCommId = it.id },
+                    onStartCommunityVideoCall = { videoCommId = it.id },
+                    onAddCommunitySubgroup = { _, _ -> }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("community_voice_call_comm_test_1").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("community_video_call_comm_test_1").assertIsDisplayed().performClick()
+        assertEquals("comm_test_1", voiceCommId)
+        assertEquals("comm_test_1", videoCommId)
+
+        composeRule.onNodeWithTag("create_community_fab").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("create_community_name_input").performTextInput("Orbital Security")
+        composeRule.onNodeWithTag("create_community_submit_button").assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("Orbital Security", createdCommName)
+    }
+
+    @Test
+    fun incomingCallOverlay_groupAndCommunityCallDisplaysTitle() {
+        val incomingGroupCall = CallSession(
+            id = "call_in_comm",
+            callScope = "community",
+            groupTitle = "SAT Global Hub",
+            communityId = "comm_1",
+            callerId = "u2",
+            callerName = "Elena Vance",
+            calleeId = "comm_1",
+            participantIds = listOf("u1", "u2", "u3"),
+            activeParticipantIds = listOf("u2"),
+            callType = CallType.AUDIO.raw,
+            status = CallStatus.RINGING.raw
+        )
+        assertTrue(incomingGroupCall.shouldRingFor("u1"))
+        assertFalse(incomingGroupCall.shouldRingFor("u2"))
+        assertEquals("SAT Global Hub", incomingGroupCall.displayTitle("u1"))
+
+        composeRule.setContent {
+            SATMessengerTheme {
+                IncomingCallOverlay(
+                    call = incomingGroupCall,
+                    currentUserId = "u1",
+                    onAccept = {},
+                    onDecline = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("incoming_call_peer_name").assertTextEquals("SAT Global Hub")
+    }
+
+    @Test
+    fun callsHistoryScreen_groupAndCommunityRedialWorks() {
+        var redialedSessionId: String? = null
+        var redialIsVideo: Boolean? = null
+
+        val historyCall = CallSession(
+            id = "call_hist_comm",
+            callScope = "community",
+            groupTitle = "SAT Global Hub",
+            communityId = "comm_1",
+            callerId = "u2",
+            callerName = "Elena Vance",
+            calleeId = "comm_1",
+            participantIds = listOf("u1", "u2", "u3"),
+            activeParticipantIds = listOf("u2"),
+            callType = CallType.AUDIO.raw,
+            status = CallStatus.ENDED.raw,
+            durationSeconds = 65
+        )
+        composeRule.setContent {
+            SATMessengerTheme {
+                CallsHistoryScreen(
+                    currentUserId = "u1",
+                    calls = listOf(historyCall),
+                    directoryUsers = emptyList(),
+                    onStartVoiceCall = {},
+                    onStartVideoCall = {},
+                    onRedialGroupOrCommunityCall = { session, isVid ->
+                        redialedSessionId = session.id
+                        redialIsVideo = isVid
+                    }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("call_history_item_call_hist_comm").assertIsDisplayed()
+        composeRule.onNodeWithTag("call_history_video_button_call_hist_comm").performClick()
+
+        assertEquals("call_hist_comm", redialedSessionId)
+        assertEquals(true, redialIsVideo)
     }
 }

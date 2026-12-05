@@ -1,13 +1,18 @@
 package com.example
 
 import android.app.Application
+import android.os.Build
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import coil.decode.GifDecoder
+import coil.decode.ImageDecoderDecoder
 import com.example.notifications.AppNotificationManager
 import com.example.notifications.BackgroundNotificationScheduler
 import com.example.notifications.NotificationSyncPrefs
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 
-class SatMessengerApplication : Application() {
+class SatMessengerApplication : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         AppNotificationManager(this).ensureNotificationChannels()
@@ -25,5 +30,18 @@ class SatMessengerApplication : Application() {
                 BackgroundNotificationScheduler.enqueueTokenSync(this, savedToken)
             }
         }
+    }
+
+    override fun newImageLoader(): ImageLoader {
+        return ImageLoader.Builder(this)
+            .components {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    add(ImageDecoderDecoder.Factory())
+                } else {
+                    add(GifDecoder.Factory())
+                }
+            }
+            .crossfade(true)
+            .build()
     }
 }

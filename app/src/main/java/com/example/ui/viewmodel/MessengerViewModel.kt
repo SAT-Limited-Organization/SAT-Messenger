@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.net.Uri
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -15,6 +16,7 @@ import com.example.data.model.ChannelPost
 import com.example.data.model.Chat
 import com.example.data.model.Community
 import com.example.data.model.ContactEntry
+import com.example.data.model.CustomSticker
 import com.example.data.model.FriendRequest
 import com.example.data.model.InviteLink
 import com.example.data.model.Message
@@ -50,6 +52,7 @@ import com.example.notifications.AppNotificationManager
 import com.example.notifications.BackgroundNotificationScheduler
 import com.example.notifications.NotificationSyncPrefs
 import com.example.ui.theme.ThemeMode
+import com.example.util.MediaAttachmentHelper
 import com.example.util.SecondaryUsernameAvailability
 import com.example.util.UsernamePolicy
 import com.google.firebase.Firebase
@@ -57,6 +60,7 @@ import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -68,6 +72,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import org.webrtc.EglBase
 import org.webrtc.SurfaceViewRenderer
 import java.util.UUID
@@ -287,6 +292,13 @@ class MessengerViewModel(
     private val _showUpdatePromptDialog = MutableStateFlow(false)
     val showUpdatePromptDialog: StateFlow<Boolean> = _showUpdatePromptDialog.asStateFlow()
 
+    // Custom & WhatsApp Sticker Vault states
+    private val _customStickers = MutableStateFlow<List<CustomSticker>>(emptyList())
+    val customStickers: StateFlow<List<CustomSticker>> = _customStickers.asStateFlow()
+
+    private val _isImportingStickers = MutableStateFlow(false)
+    val isImportingStickers: StateFlow<Boolean> = _isImportingStickers.asStateFlow()
+
     // Voice & Video Calling states
     private val _calls = MutableStateFlow<List<CallSession>>(emptyList())
     val calls: StateFlow<List<CallSession>> = _calls.asStateFlow()
@@ -310,6 +322,7 @@ class MessengerViewModel(
     private var updateCheckJob: Job? = null
     private var friendRequestsJob: Job? = null
     private var callsJob: Job? = null
+    private var customStickersJob: Job? = null
     private var activeCallCandidatesJob: Job? = null
     private var callRingTimeoutJob: Job? = null
     private var pendingCallAction: Pair<String, String?>? = null
@@ -477,6 +490,8 @@ class MessengerViewModel(
                                     val preview = when (latest.type) {
                                         "image" -> if (latest.text.isNotBlank()) "📷 ${latest.text}" else "📷 Photo"
                                         "video" -> if (latest.text.isNotBlank()) "🎥 ${latest.text}" else "🎥 Video clip"
+                                        "sticker" -> if (latest.text.isNotBlank()) "🎭 ${latest.text}" else "🎭 Sticker"
+                                        "gif" -> if (latest.text.isNotBlank()) "🎞️ ${latest.text}" else "🎞️ GIF"
                                         "file" -> "📎 ${latest.fileName ?: "Document"}"
                                         "audio" -> "🎤 Voice message"
                                         else -> latest.text
@@ -659,6 +674,14 @@ class MessengerViewModel(
             }
         }
 
+        // Observe phone-number-linked WhatsApp / Custom Sticker Vault
+        customStickersJob?.cancel()
+        customStickersJob = viewModelScope.launch {
+            userRepository.observeCustomStickers(uid).collectLatest { stickers ->
+                _customStickers.value = stickers
+            }
+        }
+
         // Handle pending deep-link invite if received prior to auth
         _pendingDeepLinkInviteCode.value?.let { code ->
             _pendingDeepLinkInviteCode.value = null
@@ -677,11 +700,14 @@ class MessengerViewModel(
         satAiJob?.cancel()
         friendRequestsJob?.cancel()
         callsJob?.cancel()
+        customStickersJob?.cancel()
         cleanupActiveCallMediaSession()
         chatMessageListeners.values.forEach { it.cancel() }
         chatMessageListeners.clear()
         notifiedMessageIds.clear()
         localPinOverrides.clear()
+        _customStickers.value = emptyList()
+        _isImportingStickers.value = false
         lastNotifiedIncomingCallId = null
         pendingCallAction = null
         contactDiscoveryService.stopObservingContacts()
@@ -835,41 +861,81 @@ class MessengerViewModel(
         }
     }
 
+    private fun resolveCurrentUserIdentity(): Triple<String, String, String?>? {
+        val profile = _userProfile.value
+        val authUser = authRepository.getCurrentUser()
+        val uid = profile?.userId?.takeIf { it.isNotBlank() } ?: authUser?.uid ?: return null
+        val displayName = profile?.username?.takeIf { it.isNotBlank() }
+            ?: authUser?.displayName?.takeIf { it.isNotBlank() }
+            ?: authUser?.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
+            ?: "SAT Member"
+        val avatarUrl = profile?.avatarUrl ?: authUser?.photoUrl?.toString()
+        return Triple(uid, displayName, avatarUrl)
+    }
+
     fun createGroupChat(
         name: String,
         selectedMemberIds: List<String>,
         description: String? = null,
         iconUrl: String? = null
     ) {
-        val current = _userProfile.value ?: return
-        if (name.isBlank()) {
+        val identity = resolveCurrentUserIdentity()
+        if (identity == null) {
+            _toastMessage.value = "Please sign in with Google before creating a group."
+            return
+        }
+        val (uid, currentUserName, _) = identity
+        val cleanName = name.trim().take(100)
+        if (cleanName.isBlank()) {
             _toastMessage.value = "Group room name cannot be empty"
             return
         }
+        val cleanDesc = description?.trim()?.takeIf { it.isNotBlank() }?.take(500)
+        val cleanMembers = selectedMemberIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
         viewModelScope.launch {
             val result = chatRepository.createGroupRoom(
-                name = name,
-                description = description,
-                selectedMemberIds = selectedMemberIds,
-                currentUserName = current.displayName,
+                name = cleanName,
+                description = cleanDesc,
+                selectedMemberIds = cleanMembers,
+                currentUserName = currentUserName,
                 iconUrl = iconUrl
             )
             result.onSuccess { roomId ->
                 val chat = Chat(
                     id = roomId,
                     type = "group",
-                    name = name,
-                    description = description,
+                    name = cleanName,
+                    description = cleanDesc,
                     iconUrl = iconUrl,
-                    memberIds = (selectedMemberIds + current.userId).distinct(),
-                    adminIds = listOf(current.userId),
-                    createdBy = current.userId
+                    memberIds = (cleanMembers + uid).distinct(),
+                    adminIds = listOf(uid),
+                    createdBy = uid
                 )
                 openChat(chat)
                 closeNewChatDialog()
+                _toastMessage.value = "Group \"$cleanName\" created."
             }.onFailure {
                 _toastMessage.value = "Failed to create group room: ${it.localizedMessage}"
             }
+        }
+    }
+
+    fun addMembersToGroupChat(chatId: String, memberIds: List<String>) {
+        val cleanIds = memberIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (cleanIds.isEmpty()) return
+        viewModelScope.launch {
+            chatRepository.addMembersToGroup(chatId, cleanIds)
+                .onSuccess {
+                    if (_activeChat.value?.id == chatId) {
+                        _activeChat.update { chat ->
+                            chat?.copy(memberIds = (chat.memberIds + cleanIds).distinct())
+                        }
+                    }
+                    _toastMessage.value = "Added ${cleanIds.size} member${if (cleanIds.size == 1) "" else "s"} to group."
+                }
+                .onFailure { err ->
+                    _toastMessage.value = err.localizedMessage ?: "Failed to add participants."
+                }
         }
     }
 
@@ -1284,6 +1350,125 @@ class MessengerViewModel(
             }.onFailure { err ->
                 _toastMessage.value = err.localizedMessage ?: "Failed to update profile photo."
             }
+        }
+    }
+
+    fun linkPhoneNumberForStickers(rawPhone: String) {
+        val trimmed = rawPhone.trim()
+        val normalized = if (trimmed.isBlank()) {
+            null
+        } else {
+            val cleaned = trimmed.filter { it.isDigit() || it == '+' || it == '-' || it == ' ' || it == '(' || it == ')' }.take(30)
+            val digitCount = cleaned.count { it.isDigit() }
+            if (digitCount < 6) {
+                _toastMessage.value = "Enter a valid phone number (at least 6 digits) to link your Sticker Vault."
+                return
+            }
+            cleaned
+        }
+        viewModelScope.launch {
+            val result = userRepository.updateLinkedPhoneNumber(normalized)
+            result.onSuccess { savedPhone ->
+                _userProfile.update { it?.copy(phoneNumber = savedPhone) }
+                _toastMessage.value = if (savedPhone != null) {
+                    "Sticker Vault linked to $savedPhone."
+                } else {
+                    "Phone number unlinked from Sticker Vault."
+                }
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Failed to update linked phone number."
+            }
+        }
+    }
+
+    fun importCustomStickersFromUris(
+        uris: List<Uri>,
+        sourceType: String = "whatsapp"
+    ) {
+        if (uris.isEmpty()) return
+        val uid = currentObservedUserId ?: Firebase.auth.currentUser?.uid
+        if (uid.isNullOrBlank()) {
+            _toastMessage.value = "Sign in to save stickers to your Sticker Vault."
+            return
+        }
+        viewModelScope.launch {
+            _isImportingStickers.value = true
+            try {
+                val linkedPhone = _userProfile.value?.phoneNumber?.takeIf { it.isNotBlank() }
+                var importedCount = 0
+                var failedCount = 0
+                var lastError: String? = null
+                for (uri in uris.take(24)) {
+                    val encoded = withContext(Dispatchers.IO) {
+                        MediaAttachmentHelper.encodeCustomSticker(appContext, uri)
+                    }
+                    if (encoded.errorMessage == null && encoded.dataUrlOrUri.isNotBlank()) {
+                        val label = MediaAttachmentHelper.readableStickerLabel(
+                            displayName = encoded.fileName,
+                            fallback = if (sourceType == "whatsapp") "WhatsApp Sticker" else "Custom Sticker"
+                        )
+                        val saved = userRepository.saveCustomSticker(
+                            label = label,
+                            imageUrl = encoded.dataUrlOrUri,
+                            sourceType = sourceType,
+                            linkedPhoneNumber = linkedPhone
+                        )
+                        if (saved.isSuccess) {
+                            importedCount++
+                        } else {
+                            failedCount++
+                            lastError = saved.exceptionOrNull()?.localizedMessage
+                        }
+                    } else {
+                        failedCount++
+                        lastError = encoded.errorMessage
+                    }
+                }
+                _toastMessage.value = when {
+                    importedCount > 0 && failedCount == 0 -> {
+                        val suffix = linkedPhone?.let { " (synced to $it)" }.orEmpty()
+                        if (importedCount == 1) "Saved 1 sticker to your vault$suffix."
+                        else "Saved $importedCount stickers to your vault$suffix."
+                    }
+                    importedCount > 0 -> {
+                        "Saved $importedCount stickers ($failedCount skipped: ${lastError ?: "size limit"})."
+                    }
+                    else -> {
+                        lastError ?: "Could not import selected stickers."
+                    }
+                }
+            } finally {
+                _isImportingStickers.value = false
+            }
+        }
+    }
+
+    fun deleteCustomSticker(stickerId: String) {
+        if (stickerId.isBlank()) return
+        viewModelScope.launch {
+            val result = userRepository.deleteCustomSticker(stickerId)
+            result.onSuccess {
+                _toastMessage.value = "Sticker removed from your vault."
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Failed to remove sticker."
+            }
+        }
+    }
+
+    fun syncWhatsAppStickerVault() {
+        val uid = currentObservedUserId ?: return
+        customStickersJob?.cancel()
+        customStickersJob = viewModelScope.launch {
+            userRepository.observeCustomStickers(uid).collectLatest { stickers ->
+                _customStickers.value = stickers
+            }
+        }
+        val phone = _userProfile.value?.phoneNumber?.takeIf { it.isNotBlank() }
+        val count = _customStickers.value.size
+        _toastMessage.value = if (phone != null) {
+            "Synced $count vault sticker(s) linked to $phone."
+        } else {
+            "Synced $count vault sticker(s)."
         }
     }
 
@@ -1934,25 +2119,102 @@ class MessengerViewModel(
         subgroups: List<String>,
         iconUrl: String? = null
     ) {
-        val current = _userProfile.value ?: return
+        val identity = resolveCurrentUserIdentity()
+        if (identity == null) {
+            _toastMessage.value = "Please sign in with Google before creating a community."
+            return
+        }
+        val (_, currentUserName, _) = identity
+        val cleanName = name.trim().take(100)
+        if (cleanName.isBlank()) {
+            _toastMessage.value = "Community name cannot be empty."
+            return
+        }
+        val cleanDesc = description?.trim()?.takeIf { it.isNotBlank() }?.take(500)
+        val cleanSubgroups = subgroups
+            .map { it.trim() }
+            .filter { it.isNotBlank() && !it.equals("Announcements", ignoreCase = true) }
+            .distinct()
+            .take(20)
+
         viewModelScope.launch {
-            // First create the subrooms
+            // Create dedicated Announcements room first so every community has a real synced hub
+            val announcementsName = "$cleanName - Announcements".take(100)
+            val announcementsResult = chatRepository.createGroupRoom(
+                name = announcementsName,
+                description = "Official announcements for $cleanName".take(500),
+                selectedMemberIds = emptyList(),
+                currentUserName = currentUserName,
+                iconUrl = iconUrl
+            )
+            val announcementsId = announcementsResult.getOrNull()
+            if (announcementsId == null) {
+                val err = announcementsResult.exceptionOrNull()
+                _toastMessage.value = "Failed to create community: ${err?.localizedMessage ?: "Unable to initialize community hub."}"
+                return@launch
+            }
+
+            // Create custom subgroup rooms
             val createdSubroomIds = mutableListOf<String>()
-            for (subgroup in subgroups) {
+            for (subgroup in cleanSubgroups) {
+                val roomName = "$cleanName - $subgroup".take(100)
                 val roomResult = chatRepository.createGroupRoom(
-                    name = "$name - $subgroup",
-                    description = "Subgroup room for $name community",
+                    name = roomName,
+                    description = "Subgroup room for $cleanName community".take(500),
                     selectedMemberIds = emptyList(),
-                    currentUserName = current.displayName
+                    currentUserName = currentUserName,
+                    iconUrl = iconUrl
                 )
                 roomResult.onSuccess { id -> createdSubroomIds.add(id) }
             }
 
-            val result = socialRepository.createCommunity(name, description, iconUrl, createdSubroomIds)
+            val result = socialRepository.createCommunity(
+                name = cleanName,
+                description = cleanDesc,
+                iconUrl = iconUrl,
+                subgroupChatIds = createdSubroomIds,
+                announcementsChatId = announcementsId
+            )
             if (result.isSuccess) {
-                _toastMessage.value = "Community '$name' created with ${createdSubroomIds.size} subgroups."
+                _toastMessage.value = "Community '$cleanName' created with ${createdSubroomIds.size} subgroup${if (createdSubroomIds.size == 1) "" else "s"}."
             } else {
                 _toastMessage.value = "Failed to create community: ${result.exceptionOrNull()?.localizedMessage}"
+            }
+        }
+    }
+
+    fun addCommunitySubgroup(community: Community, subgroupName: String) {
+        val identity = resolveCurrentUserIdentity()
+        if (identity == null) {
+            _toastMessage.value = "Please sign in first."
+            return
+        }
+        val (_, currentUserName, _) = identity
+        val cleanSub = subgroupName.trim().take(60)
+        if (cleanSub.isBlank()) {
+            _toastMessage.value = "Subgroup name cannot be empty."
+            return
+        }
+        val cleanCommunityName = community.name.trim().ifBlank { "Community" }
+        val roomName = "$cleanCommunityName - $cleanSub".take(100)
+        viewModelScope.launch {
+            val roomResult = chatRepository.createGroupRoom(
+                name = roomName,
+                description = "Subgroup room for $cleanCommunityName community".take(500),
+                selectedMemberIds = community.memberIds,
+                currentUserName = currentUserName,
+                iconUrl = community.iconUrl
+            )
+            roomResult.onSuccess { newRoomId ->
+                socialRepository.addSubgroupToCommunity(community.id, newRoomId)
+                    .onSuccess {
+                        _toastMessage.value = "Added \"$cleanSub\" subgroup to $cleanCommunityName."
+                    }
+                    .onFailure { err ->
+                        _toastMessage.value = err.localizedMessage ?: "Created room but failed to link subgroup."
+                    }
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Failed to create subgroup room."
             }
         }
     }
@@ -1972,8 +2234,10 @@ class MessengerViewModel(
     fun joinCommunity(communityId: String) {
         viewModelScope.launch {
             val result = socialRepository.joinCommunity(communityId)
-            if (result.isSuccess) {
-                _toastMessage.value = "Joined community."
+            result.onSuccess {
+                _toastMessage.value = "Joined community and its rooms."
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Could not join community."
             }
         }
     }
@@ -2226,7 +2490,7 @@ class MessengerViewModel(
         val uid = authRepository.getCurrentUser()?.uid ?: return
         val chat = _activeChat.value ?: return
         if (chat.type == "group") {
-            _toastMessage.value = "1-on-1 calling is supported in direct conversations."
+            startGroupCall(chat = chat, isVideo = isVideo)
             return
         }
         val peerId = chat.memberIds.firstOrNull { it != uid }
@@ -2238,6 +2502,118 @@ class MessengerViewModel(
         val fallbackName = chat.participantNames[peerId]?.takeIf { it.isNotBlank() } ?: "Colleague"
         val peerProfile = dirUser ?: UserProfile(userId = peerId, displayName = fallbackName)
         startCallWithUser(targetUser = peerProfile, isVideo = isVideo, chatId = chat.id)
+    }
+
+    fun startGroupCall(chat: Chat, isVideo: Boolean) {
+        val identity = resolveCurrentUserIdentity() ?: return
+        val (uid, callerName, callerAvatar) = identity
+        if (_activeCall.value != null) {
+            _toastMessage.value = "You are already on a call."
+            return
+        }
+        // If there is already an ongoing call in this group chat, join it directly
+        val ongoingCall = _calls.value.firstOrNull { call ->
+            !call.isTerminal() &&
+                call.isGroupOrCommunityCall() &&
+                call.chatId == chat.id
+        }
+        if (ongoingCall != null) {
+            joinOngoingCall(ongoingCall)
+            return
+        }
+
+        val groupTitle = chat.name?.takeIf { it.isNotBlank() } ?: "Group Chat"
+        val participants = (chat.memberIds + uid).distinct()
+        viewModelScope.launch {
+            val result = callRepository.startGroupOrCommunityCall(
+                targetId = chat.id,
+                targetTitle = groupTitle,
+                targetAvatarUrl = chat.iconUrl,
+                participantIds = participants,
+                callerName = callerName,
+                callerAvatarUrl = callerAvatar,
+                callType = if (isVideo) CallType.VIDEO else CallType.AUDIO,
+                callScope = "group",
+                chatId = chat.id
+            )
+            result.onSuccess { session ->
+                _incomingCall.value = null
+                _activeCall.value = session
+                callMediaController.startOutgoingRingback()
+                prepareAndSignalCall(session, isCaller = true, currentUserId = uid)
+                if (_systemNotificationsEnabled.value) {
+                    appNotificationManager.showOngoingCallNotification(
+                        callId = session.id,
+                        peerName = session.displayTitle(uid),
+                        isVideoCall = isVideo
+                    )
+                }
+                startRingTimeout(session.id)
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Unable to start group call."
+            }
+        }
+    }
+
+    fun startCommunityCall(community: Community, isVideo: Boolean) {
+        val identity = resolveCurrentUserIdentity() ?: return
+        val (uid, callerName, callerAvatar) = identity
+        if (_activeCall.value != null) {
+            _toastMessage.value = "You are already on a call."
+            return
+        }
+        val ongoingCall = _calls.value.firstOrNull { call ->
+            !call.isTerminal() &&
+                call.isCommunityCall() &&
+                call.communityId == community.id
+        }
+        if (ongoingCall != null) {
+            joinOngoingCall(ongoingCall)
+            return
+        }
+
+        val title = community.name.takeIf { it.isNotBlank() } ?: "Community Call"
+        val participants = (community.memberIds + uid).distinct()
+        viewModelScope.launch {
+            val result = callRepository.startGroupOrCommunityCall(
+                targetId = community.id,
+                targetTitle = title,
+                targetAvatarUrl = community.iconUrl,
+                participantIds = participants,
+                callerName = callerName,
+                callerAvatarUrl = callerAvatar,
+                callType = if (isVideo) CallType.VIDEO else CallType.AUDIO,
+                callScope = "community",
+                chatId = community.announcementsChatId ?: community.subgroupChatIds.firstOrNull(),
+                communityId = community.id
+            )
+            result.onSuccess { session ->
+                _incomingCall.value = null
+                _activeCall.value = session
+                callMediaController.startOutgoingRingback()
+                prepareAndSignalCall(session, isCaller = true, currentUserId = uid)
+                if (_systemNotificationsEnabled.value) {
+                    appNotificationManager.showOngoingCallNotification(
+                        callId = session.id,
+                        peerName = session.displayTitle(uid),
+                        isVideoCall = isVideo
+                    )
+                }
+                startRingTimeout(session.id)
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Unable to start community call."
+            }
+        }
+    }
+
+    fun joinOngoingCall(call: CallSession) {
+        val uid = authRepository.getCurrentUser()?.uid ?: return
+        if (call.isTerminal()) return
+        if (_activeCall.value != null && _activeCall.value?.id != call.id) {
+            _toastMessage.value = "End your current call before joining another."
+            return
+        }
+        acceptIncomingCall(call.id)
     }
 
     private fun startCallWithUser(
@@ -2304,12 +2680,21 @@ class MessengerViewModel(
         callMediaController.stopRingtones()
         appNotificationManager.cancelCallNotification(target.id)
         _incomingCall.value = null
-        _activeCall.value = target.copy(status = CallStatus.ACTIVE.raw)
+        val isMulti = target.isGroupOrCommunityCall()
+        val updatedActiveParticipants = if (isMulti) {
+            (target.activeParticipantIds + uid).distinct()
+        } else {
+            target.activeParticipantIds
+        }
+        _activeCall.value = target.copy(
+            status = CallStatus.ACTIVE.raw,
+            activeParticipantIds = updatedActiveParticipants
+        )
 
         if (_systemNotificationsEnabled.value) {
             appNotificationManager.showOngoingCallNotification(
                 callId = target.id,
-                peerName = target.peerName(uid),
+                peerName = target.displayTitle(uid),
                 isVideoCall = target.isVideoCall()
             )
         }
@@ -2318,27 +2703,31 @@ class MessengerViewModel(
 
         val acceptSent = AtomicBoolean(false)
         val offerSdp = target.offerSdp
+        suspend fun commitAccept(sdp: String?) {
+            if (isMulti) {
+                callRepository.joinGroupCall(target.id, sdp)
+            } else {
+                callRepository.acceptCall(target.id, sdp)
+            }
+        }
+
         if (!offerSdp.isNullOrBlank() && answerSentCallId != target.id) {
             answerSentCallId = target.id
             callMediaController.setRemoteOfferAndCreateAnswer(offerSdp) { answerSdp ->
                 if (acceptSent.compareAndSet(false, true)) {
-                    viewModelScope.launch {
-                        callRepository.acceptCall(target.id, answerSdp)
-                    }
+                    viewModelScope.launch { commitAccept(answerSdp) }
                 }
             }
             // Fallback in case WebRTC native engine is unavailable or slow
             viewModelScope.launch {
                 delay(1200L)
                 if (acceptSent.compareAndSet(false, true)) {
-                    callRepository.acceptCall(target.id, null)
+                    commitAccept(null)
                 }
             }
         } else {
             if (acceptSent.compareAndSet(false, true)) {
-                viewModelScope.launch {
-                    callRepository.acceptCall(target.id, null)
-                }
+                viewModelScope.launch { commitAccept(null) }
             }
         }
     }
@@ -2354,7 +2743,11 @@ class MessengerViewModel(
             _incomingCall.value = null
         }
         viewModelScope.launch {
-            callRepository.declineCall(target.id)
+            if (target.isGroupOrCommunityCall()) {
+                callRepository.declineGroupCall(target.id)
+            } else {
+                callRepository.declineCall(target.id)
+            }
         }
     }
 
@@ -2376,11 +2769,19 @@ class MessengerViewModel(
         _activeCall.value = null
 
         viewModelScope.launch {
-            callRepository.endCall(
-                callId = current.id,
-                finalStatus = CallStatus.ENDED,
-                durationSeconds = elapsedSeconds
-            )
+            if (current.isGroupOrCommunityCall()) {
+                callRepository.leaveOrEndGroupCall(
+                    callId = current.id,
+                    call = current,
+                    durationSeconds = elapsedSeconds
+                )
+            } else {
+                callRepository.endCall(
+                    callId = current.id,
+                    finalStatus = CallStatus.ENDED,
+                    durationSeconds = elapsedSeconds
+                )
+            }
         }
     }
 
@@ -2439,7 +2840,7 @@ class MessengerViewModel(
                 }
             }
             else -> {
-                if (known.resolvedStatus() == CallStatus.RINGING && known.calleeId == uid) {
+                if (known.shouldRingFor(uid)) {
                     _incomingCall.value = known
                 } else if (!known.isTerminal()) {
                     _activeCall.value = known
@@ -2507,12 +2908,13 @@ class MessengerViewModel(
             delay(45_000L)
             val active = _activeCall.value
             if (active != null && active.id == callId && active.resolvedStatus() == CallStatus.RINGING) {
-                val peerName = active.peerName(authRepository.getCurrentUser()?.uid ?: "")
+                val uid = authRepository.getCurrentUser()?.uid ?: ""
+                val title = active.displayTitle(uid)
                 cleanupActiveCallMediaSession()
                 appNotificationManager.cancelCallNotification(callId)
                 _activeCall.value = null
                 callRepository.endCall(callId, CallStatus.MISSED, 0)
-                _toastMessage.value = "No answer from $peerName."
+                _toastMessage.value = "No answer from $title."
             }
         }
     }
@@ -2529,16 +2931,21 @@ class MessengerViewModel(
         val currentActive = _activeCall.value
         if (currentActive != null) {
             val updated = list.firstOrNull { it.id == currentActive.id }
-            if (updated == null || updated.isTerminal()) {
+            val leftGroupCall = updated != null &&
+                updated.isGroupOrCommunityCall() &&
+                updated.resolvedStatus() == CallStatus.ACTIVE &&
+                updated.activeParticipantIds.isNotEmpty() &&
+                !updated.activeParticipantIds.contains(uid)
+            if (updated == null || updated.isTerminal() || leftGroupCall) {
                 val remoteStatus = updated?.resolvedStatus()
-                val peerName = currentActive.peerName(uid)
+                val title = currentActive.displayTitle(uid)
                 cleanupActiveCallMediaSession()
                 appNotificationManager.cancelCallNotification(currentActive.id)
                 _activeCall.value = null
                 if (remoteStatus == CallStatus.DECLINED && currentActive.callerId == uid) {
-                    _toastMessage.value = "$peerName declined the call."
+                    _toastMessage.value = "$title declined the call."
                 } else if (remoteStatus == CallStatus.ENDED && updated.endedBy != uid) {
-                    _toastMessage.value = "$peerName ended the call."
+                    _toastMessage.value = "$title ended the call."
                 }
             } else {
                 _activeCall.value = updated
@@ -2558,9 +2965,7 @@ class MessengerViewModel(
 
         val activeId = _activeCall.value?.id
         val ringingIncoming = list.firstOrNull {
-            it.calleeId == uid &&
-                it.resolvedStatus() == CallStatus.RINGING &&
-                it.id != activeId
+            it.shouldRingFor(uid) && it.id != activeId
         }
 
         if (_activeCall.value == null && ringingIncoming != null) {
@@ -2575,7 +2980,7 @@ class MessengerViewModel(
                     lastNotifiedIncomingCallId = ringingIncoming.id
                     appNotificationManager.showIncomingCallNotification(
                         callId = ringingIncoming.id,
-                        callerName = ringingIncoming.peerName(uid),
+                        callerName = ringingIncoming.displayTitle(uid),
                         isVideoCall = ringingIncoming.isVideoCall()
                     )
                 }

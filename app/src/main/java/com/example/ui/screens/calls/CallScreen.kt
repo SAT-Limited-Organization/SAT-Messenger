@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Cameraswitch
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
@@ -94,7 +95,8 @@ fun IncomingCallOverlay(
 ) {
     BackHandler { onDecline() }
 
-    val peerName = call.peerName(currentUserId)
+    val isGroupCall = call.isGroupOrCommunityCall()
+    val peerName = call.displayTitle(currentUserId)
     val peerAvatar = call.peerAvatarUrl(currentUserId)
     val isVideo = call.isVideoCall()
 
@@ -140,14 +142,21 @@ fun IncomingCallOverlay(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                 ) {
                     Icon(
-                        imageVector = if (isVideo) Icons.Default.Videocam else Icons.Default.Call,
+                        imageVector = if (isGroupCall) Icons.Default.Groups else if (isVideo) Icons.Default.Videocam else Icons.Default.Call,
                         contentDescription = null,
                         tint = SatTeal,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (isVideo) "Incoming SAT Video Call" else "Incoming SAT Voice Call",
+                        text = when {
+                            call.isCommunityCall() && isVideo -> "Incoming ${stringResource(R.string.call_community_video_label)}"
+                            call.isCommunityCall() -> "Incoming ${stringResource(R.string.call_community_voice_label)}"
+                            isGroupCall && isVideo -> "Incoming ${stringResource(R.string.call_group_video_label)}"
+                            isGroupCall -> "Incoming ${stringResource(R.string.call_group_voice_label)}"
+                            isVideo -> "Incoming SAT Video Call"
+                            else -> "Incoming SAT Voice Call"
+                        },
                         style = MaterialTheme.typography.labelLarge,
                         color = SatTeal,
                         fontWeight = FontWeight.Bold
@@ -172,6 +181,7 @@ fun IncomingCallOverlay(
                     name = peerName,
                     avatarUrl = peerAvatar,
                     isOnline = true,
+                    isGroup = isGroupCall,
                     size = 112.dp
                 )
             }
@@ -192,13 +202,17 @@ fun IncomingCallOverlay(
             Spacer(modifier = Modifier.height(8.dp))
 
             Text(
-                text = if (isVideo) {
+                text = if (isGroupCall) {
+                    val starter = call.callerName.takeIf { it.isNotBlank() } ?: "Colleague"
+                    "Started by $starter • ${call.participantIds.size.coerceAtLeast(1)} members"
+                } else if (isVideo) {
                     stringResource(R.string.call_video_label)
                 } else {
                     stringResource(R.string.call_voice_label)
                 },
                 style = MaterialTheme.typography.bodyLarge,
-                color = Color.White.copy(alpha = 0.75f)
+                color = Color.White.copy(alpha = 0.75f),
+                textAlign = TextAlign.Center
             )
         }
 
@@ -287,13 +301,16 @@ fun ActiveCallScreen(
     var showEndConfirmDialog by remember { mutableStateOf(false) }
     BackHandler { showEndConfirmDialog = true }
 
+    val isGroupCall = call.isGroupOrCommunityCall()
     val peerId = call.peerId(currentUserId)
-    val peerName = call.peerName(currentUserId)
+    val peerName = call.displayTitle(currentUserId)
     val peerAvatar = call.peerAvatarUrl(currentUserId)
     val isVideoCall = call.isVideoCall()
     val status = call.resolvedStatus()
-    val isPeerMuted = call.isParticipantMuted(peerId)
-    val isPeerVideoOff = call.isParticipantVideoDisabled(peerId)
+    val isPeerMuted = !isGroupCall && call.isParticipantMuted(peerId)
+    val isPeerVideoOff = !isGroupCall && call.isParticipantVideoDisabled(peerId)
+    val activeCount = call.activeParticipantIds.size.coerceAtLeast(1)
+    val showLeaveLabel = isGroupCall && call.activeParticipantIds.count { it != currentUserId } >= 1
 
     var elapsedSeconds by remember(call.id, status) { mutableIntStateOf(0) }
     LaunchedEffect(call.id, status) {
@@ -369,6 +386,7 @@ fun ActiveCallScreen(
                     name = peerName,
                     avatarUrl = peerAvatar,
                     isOnline = true,
+                    isGroup = isGroupCall,
                     size = 112.dp
                 )
                 Spacer(modifier = Modifier.height(18.dp))
@@ -383,7 +401,33 @@ fun ActiveCallScreen(
                     modifier = Modifier.testTag("active_call_peer_name")
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-                if (isPeerMuted && status == CallStatus.ACTIVE) {
+                if (isGroupCall) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = SatTeal.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, SatTeal.copy(alpha = 0.35f)),
+                        modifier = Modifier.testTag("active_call_participants_badge")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Groups,
+                                contentDescription = null,
+                                tint = SatTeal,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "$activeCount/${call.participantIds.size.coerceAtLeast(activeCount)} participants connected",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                } else if (isPeerMuted && status == CallStatus.ACTIVE) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = Color.White.copy(alpha = 0.14f)
@@ -434,7 +478,14 @@ fun ActiveCallScreen(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (isVideoCall) "SAT Video Call" else "SAT Voice Call",
+                        text = when {
+                            call.isCommunityCall() && isVideoCall -> "SAT ${stringResource(R.string.call_community_video_label)}"
+                            call.isCommunityCall() -> "SAT ${stringResource(R.string.call_community_voice_label)}"
+                            isGroupCall && isVideoCall -> "SAT ${stringResource(R.string.call_group_video_label)}"
+                            isGroupCall -> "SAT ${stringResource(R.string.call_group_voice_label)}"
+                            isVideoCall -> "SAT Video Call"
+                            else -> "SAT Voice Call"
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         color = Color.White,
                         fontWeight = FontWeight.SemiBold
@@ -556,7 +607,7 @@ fun ActiveCallScreen(
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = stringResource(R.string.call_end),
+                        text = stringResource(if (showLeaveLabel) R.string.call_leave else R.string.call_end),
                         style = MaterialTheme.typography.labelSmall,
                         fontSize = 11.sp,
                         color = Color.White
@@ -569,8 +620,13 @@ fun ActiveCallScreen(
     if (showEndConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showEndConfirmDialog = false },
-            title = { Text("End Active Call?") },
-            text = { Text("Do you want to hang up your call with $peerName?") },
+            title = { Text(if (showLeaveLabel) "Leave Active Call?" else "End Active Call?") },
+            text = {
+                Text(
+                    if (showLeaveLabel) "Do you want to leave the call in $peerName? Other participants can stay connected."
+                    else "Do you want to hang up your call with $peerName?"
+                )
+            },
             confirmButton = {
                 Button(
                     onClick = {
@@ -579,7 +635,7 @@ fun ActiveCallScreen(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = SatErrorRed)
                 ) {
-                    Text(stringResource(R.string.call_end))
+                    Text(stringResource(if (showLeaveLabel) R.string.call_leave else R.string.call_end))
                 }
             },
             dismissButton = {

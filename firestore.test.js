@@ -117,6 +117,54 @@ test("Chat messages: member can create message, non-member cannot", async () => 
   );
 });
 
+test("Chat messages: member can send sticker and gif messages, invalid type denied", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_media").collection("messages").doc("msg_sticker").set({
+      id: "msg_sticker",
+      chatId: "chat_media",
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      text: "Ship It",
+      type: "sticker",
+      attachmentUrl: "sat_sticker://sat_rocket",
+      memberIds: [ALICE_UID, BOB_UID],
+      status: "sent",
+      deleted: false,
+      createdAt: new Date(),
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_media").collection("messages").doc("msg_gif").set({
+      id: "msg_gif",
+      chatId: "chat_media",
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      text: "",
+      type: "gif",
+      attachmentUrl: "sat_gif://gif_rocket_launch",
+      memberIds: [ALICE_UID, BOB_UID],
+      status: "sent",
+      deleted: false,
+      createdAt: new Date(),
+    })
+  );
+
+  await assertFails(
+    aliceDb.collection("chats").doc("chat_media").collection("messages").doc("msg_bad_type").set({
+      id: "msg_bad_type",
+      chatId: "chat_media",
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      text: "Bad type",
+      type: "executable",
+      memberIds: [ALICE_UID, BOB_UID],
+      createdAt: new Date(),
+    })
+  );
+});
+
 test("Chat messages: member can add emoji reactions, non-member cannot", async () => {
   const msgDate = new Date();
   await testEnv.withSecurityRulesDisabled(async (context) => {
@@ -1165,5 +1213,261 @@ test("Calls & ICE candidates: participants can ring, exchange SDP/ICE, accept/de
 
   // Participant can delete finished call history item
   await assertSucceeds(aliceDb.collection("calls").doc("call_1").delete());
+});
+
+test("Custom Stickers Vault: owner can save, list, and delete customStickers, cross-user denied", async () => {
+  const pastDate = new Date(Date.now() - 1000);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("customStickers").doc("stk_wa_1").set({
+      id: "stk_wa_1",
+      userId: ALICE_UID,
+      label: "WhatsApp Wave",
+      imageUrl: "data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=",
+      sourceType: "whatsapp",
+      linkedPhoneNumber: "+15551234567",
+      createdAt: pastDate,
+    })
+  );
+
+  // List own custom stickers succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("customStickers").get()
+  );
+
+  // Invalid sourceType is rejected
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("customStickers").doc("stk_bad_source").set({
+      id: "stk_bad_source",
+      userId: ALICE_UID,
+      label: "Bad Source",
+      imageUrl: "data:image/webp;base64,UklGRg==",
+      sourceType: "remote_scrape",
+      createdAt: pastDate,
+    })
+  );
+
+  // Bob cannot read, create, or delete Alice's custom stickers
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("customStickers").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("customStickers").doc("stk_bob").set({
+      id: "stk_bob",
+      userId: BOB_UID,
+      label: "Hijack",
+      imageUrl: "data:image/webp;base64,UklGRg==",
+      sourceType: "whatsapp",
+      createdAt: pastDate,
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("customStickers").doc("stk_wa_1").delete()
+  );
+
+  // Updates are immutable (delete + re-create instead)
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("customStickers").doc("stk_wa_1").update({
+      label: "Renamed",
+    })
+  );
+
+  // Alice can delete her own custom sticker
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("customStickers").doc("stk_wa_1").delete()
+  );
+});
+
+test("Group & Community creation + joining linked announcements/subgroups", async () => {
+  const pastDate = new Date(Date.now() - 1000);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+
+  // Alice creates a 1-member group room (with 0 extra members selected upfront) and invite doc
+  await assertSucceeds(
+    aliceDb.collection("chatRooms").doc("room_solo").set({
+      id: "room_solo",
+      name: "Core Design",
+      inviteCode: "GRP-SOLO01",
+      memberIds: [ALICE_UID],
+      adminIds: [ALICE_UID],
+      createdBy: ALICE_UID,
+      lastMessageText: "Alice created group room",
+      lastSenderId: ALICE_UID,
+      lastSenderName: "Alice",
+      isTyping: {},
+      createdAt: pastDate,
+      updatedAt: pastDate,
+      lastTimestamp: pastDate,
+    })
+  );
+
+  // Alice adds Bob as a member later from Chat Details
+  await assertSucceeds(
+    aliceDb.collection("chatRooms").doc("room_solo").update({
+      memberIds: [ALICE_UID, BOB_UID],
+      updatedAt: new Date(),
+    })
+  );
+
+  // Alice creates a Community with announcementsChatId + subgroupChatIds + invites
+  await assertSucceeds(
+    aliceDb.collection("invites").doc("GRP-SUB01").set({
+      code: "GRP-SUB01",
+      targetType: "group",
+      targetId: "room_ann_1",
+      targetName: "SAT Announcements",
+      creatorId: ALICE_UID,
+      active: true,
+      usesCount: 0,
+      createdAt: pastDate,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("chatRooms").doc("room_ann_1").set({
+      id: "room_ann_1",
+      name: "SAT Engineering - Announcements",
+      inviteCode: "GRP-SUB01",
+      memberIds: [ALICE_UID],
+      adminIds: [ALICE_UID],
+      createdBy: ALICE_UID,
+      createdAt: pastDate,
+      updatedAt: pastDate,
+      lastTimestamp: pastDate,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("communities").doc("comm_eng_1").set({
+      id: "comm_eng_1",
+      name: "SAT Engineering",
+      description: "Engineering org hub",
+      inviteCode: "COM-ENG01",
+      creatorId: ALICE_UID,
+      adminIds: [ALICE_UID],
+      memberIds: [ALICE_UID],
+      subgroupChatIds: ["room_ann_1"],
+      announcementsChatId: "room_ann_1",
+      createdAt: pastDate,
+      updatedAt: pastDate,
+    })
+  );
+
+  // Charlie joins the community and its linked subgroup room via inviteCode
+  await assertSucceeds(
+    charlieDb.collection("communities").doc("comm_eng_1").update({
+      memberIds: [ALICE_UID, CHARLIE_UID],
+      updatedAt: new Date(),
+    })
+  );
+  await assertSucceeds(
+    charlieDb.collection("chatRooms").doc("room_ann_1").update({
+      memberIds: [ALICE_UID, CHARLIE_UID],
+      updatedAt: new Date(),
+    })
+  );
+
+  // Charlie can now post in the Announcements room
+  await assertSucceeds(
+    charlieDb.collection("chatRooms").doc("room_ann_1").collection("messages").doc("msg_ann_1").set({
+      id: "msg_ann_1",
+      chatId: "room_ann_1",
+      senderId: CHARLIE_UID,
+      senderName: "Charlie",
+      text: "Glad to join!",
+      memberIds: [ALICE_UID, CHARLIE_UID],
+      status: "sent",
+      createdAt: pastDate,
+    })
+  );
+  // Non-member Bob cannot read the community's announcements room
+  await assertFails(bobDb.collection("chatRooms").doc("room_ann_1").get());
+});
+
+test("Group & Community calls: start, multi-member join, local decline, leave without killing call, and end", async () => {
+  const pastDate = new Date(Date.now() - 2000);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const outsiderDb = testEnv.authenticatedContext("outsider_999").firestore();
+
+  // Alice starts a community video call where calleeId is communityId (not in participantIds)
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("call_comm_1").set({
+      id: "call_comm_1",
+      chatId: "room_ann_1",
+      callScope: "community",
+      groupTitle: "SAT Engineering",
+      communityId: "comm_eng_1",
+      callerId: ALICE_UID,
+      callerName: "Alice",
+      calleeId: "comm_eng_1",
+      calleeName: "SAT Engineering",
+      participantIds: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      activeParticipantIds: [ALICE_UID],
+      declinedParticipantIds: [],
+      callType: "video",
+      status: "ringing",
+      mutedParticipantIds: [],
+      videoDisabledParticipantIds: [],
+      durationSeconds: 0,
+      startedAt: pastDate,
+      createdAt: pastDate,
+      updatedAt: pastDate,
+    })
+  );
+
+  // Outsider cannot read or join the community call
+  await assertFails(outsiderDb.collection("calls").doc("call_comm_1").get());
+
+  // Charlie declines locally while ringing -> call stays ringing for Bob!
+  await assertSucceeds(
+    charlieDb.collection("calls").doc("call_comm_1").update({
+      declinedParticipantIds: [CHARLIE_UID],
+      updatedAt: new Date(),
+    })
+  );
+
+  // Bob joins -> status becomes active and activeParticipantIds contains Alice & Bob
+  await assertSucceeds(
+    bobDb.collection("calls").doc("call_comm_1").update({
+      status: "active",
+      activeParticipantIds: [ALICE_UID, BOB_UID],
+      answeredAt: pastDate,
+      updatedAt: new Date(),
+    })
+  );
+
+  // Charlie later joins the ongoing active call from Community banner
+  await assertSucceeds(
+    charlieDb.collection("calls").doc("call_comm_1").update({
+      status: "active",
+      activeParticipantIds: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      declinedParticipantIds: [],
+      updatedAt: new Date(),
+    })
+  );
+
+  // Bob leaves the active call -> call stays active for Alice and Charlie
+  await assertSucceeds(
+    bobDb.collection("calls").doc("call_comm_1").update({
+      activeParticipantIds: [ALICE_UID, CHARLIE_UID],
+      updatedAt: new Date(),
+    })
+  );
+
+  // Alice ends the call when concluding
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("call_comm_1").update({
+      status: "ended",
+      activeParticipantIds: [],
+      endedBy: ALICE_UID,
+      endedAt: pastDate,
+      durationSeconds: 120,
+      updatedAt: new Date(),
+    })
+  );
 });
 

@@ -6,6 +6,7 @@ import com.example.R
 import com.example.data.model.AvailabilityStatus
 import com.example.data.model.BlockedUser
 import com.example.data.model.ContactEntry
+import com.example.data.model.CustomSticker
 import com.example.data.model.FriendRequest
 import com.example.data.model.PrivacySettings
 import com.example.data.model.Report
@@ -641,6 +642,25 @@ class UserRepository(
         }
     }
 
+    suspend fun updateLinkedPhoneNumber(phoneNumber: String?): Result<String?> {
+        val uid = requireUserId()
+        val path = "users/$uid"
+        return try {
+            val cleanPhone = phoneNumber?.trim()?.takeIf { it.isNotBlank() }?.take(30)
+            val payload = mapOf<String, Any>(
+                "phoneNumber" to (cleanPhone ?: FieldValue.delete()),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("users").document(uid).update(payload).await()
+            Result.success(cleanPhone)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun updatePresence(isOnline: Boolean): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("No current user"))
         val path = "users/$uid"
@@ -1111,6 +1131,95 @@ class UserRepository(
                 ?.apply()
             auth.currentUser?.delete()?.await()
             Result.success(Unit)
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // ==========================================
+    // Custom & WhatsApp Stickers Vault
+    // ==========================================
+
+    fun observeCustomStickers(userId: String): Flow<List<CustomSticker>> {
+        val path = "users/$userId/customStickers"
+        return db.collection("users").document(userId)
+            .collection("customStickers")
+            .snapshots(MetadataChanges.INCLUDE)
+            .map { snapshot ->
+                snapshot.documents.mapNotNull { doc ->
+                    doc.toObject(
+                        CustomSticker::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )?.let { parsed ->
+                        if (parsed.id.isBlank()) parsed.copy(id = doc.id) else parsed
+                    }
+                }.sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+            }
+            .catch { error ->
+                if (error is CancellationException) throw error
+                if (error is Exception) handleFirestoreError(error, OperationType.LIST, path)
+                emit(emptyList())
+            }
+    }
+
+    suspend fun saveCustomSticker(
+        label: String,
+        imageUrl: String,
+        sourceType: String = "whatsapp",
+        linkedPhoneNumber: String? = null
+    ): Result<CustomSticker> {
+        val uid = requireUserId()
+        val stickerId = "stk_${UUID.randomUUID().toString().replace("-", "").take(20)}"
+        val path = "users/$uid/customStickers/$stickerId"
+        return try {
+            val safeLabel = label.trim().ifBlank { "WhatsApp Sticker" }.take(80)
+            val safeSource = if (sourceType in setOf("whatsapp", "device", "share")) sourceType else "whatsapp"
+            val cleanPhone = linkedPhoneNumber?.trim()?.takeIf { it.isNotBlank() }?.take(30)
+            val payload = hashMapOf<String, Any>(
+                "id" to stickerId,
+                "userId" to uid,
+                "label" to safeLabel,
+                "imageUrl" to imageUrl,
+                "sourceType" to safeSource,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            if (cleanPhone != null) {
+                payload["linkedPhoneNumber"] = cleanPhone
+            }
+            db.collection("users").document(uid)
+                .collection("customStickers").document(stickerId)
+                .set(payload)
+                .await()
+            Result.success(
+                CustomSticker(
+                    id = stickerId,
+                    userId = uid,
+                    label = safeLabel,
+                    imageUrl = imageUrl,
+                    sourceType = safeSource,
+                    linkedPhoneNumber = cleanPhone
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCustomSticker(stickerId: String): Result<Unit> {
+        val uid = requireUserId()
+        val path = "users/$uid/customStickers/$stickerId"
+        return try {
+            db.collection("users").document(uid)
+                .collection("customStickers").document(stickerId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)

@@ -80,17 +80,21 @@ fun CallsHistoryScreen(
     onStartVoiceCall: (UserProfile) -> Unit,
     onStartVideoCall: (UserProfile) -> Unit,
     onDeleteCallLog: ((String) -> Unit)? = null,
+    onRedialGroupOrCommunityCall: ((CallSession, Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     var selectedFilter by remember { mutableStateOf(CallHistoryFilter.ALL) }
     var pendingCallRequest by remember { mutableStateOf<Pair<UserProfile, Boolean>?>(null) }
+    var pendingGroupCallRequest by remember { mutableStateOf<Pair<CallSession, Boolean>?>(null) }
 
     val callPermissionsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
         val pending = pendingCallRequest
+        val pendingGroup = pendingGroupCallRequest
         pendingCallRequest = null
+        pendingGroupCallRequest = null
         if (pending != null) {
             val (user, isVideo) = pending
             val micOk = results[Manifest.permission.RECORD_AUDIO]
@@ -99,6 +103,22 @@ fun CallsHistoryScreen(
                 ?: (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED))
             if (micOk && camOk) {
                 if (isVideo) onStartVideoCall(user) else onStartVoiceCall(user)
+            } else {
+                Toast.makeText(
+                    context,
+                    if (isVideo) "Microphone and camera permissions are required for video calls."
+                    else "Microphone permission is required for voice calls.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        } else if (pendingGroup != null) {
+            val (session, isVideo) = pendingGroup
+            val micOk = results[Manifest.permission.RECORD_AUDIO]
+                ?: (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+            val camOk = !isVideo || (results[Manifest.permission.CAMERA]
+                ?: (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED))
+            if (micOk && camOk) {
+                onRedialGroupOrCommunityCall?.invoke(session, isVideo)
             } else {
                 Toast.makeText(
                     context,
@@ -127,9 +147,32 @@ fun CallsHistoryScreen(
         }
     }
 
+    val launchGroupRedial: (CallSession, Boolean) -> Unit = { session, isVideo ->
+        val missing = buildList {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                add(Manifest.permission.RECORD_AUDIO)
+            }
+            if (isVideo && ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                add(Manifest.permission.CAMERA)
+            }
+        }
+        if (missing.isEmpty()) {
+            onRedialGroupOrCommunityCall?.invoke(session, isVideo)
+        } else {
+            pendingGroupCallRequest = session to isVideo
+            callPermissionsLauncher.launch(missing.toTypedArray())
+        }
+    }
+
     val isMissedForUser: (CallSession) -> Boolean = { session ->
         val st = session.resolvedStatus()
-        session.calleeId == currentUserId && (st == CallStatus.MISSED || st == CallStatus.DECLINED)
+        if (session.isGroupOrCommunityCall()) {
+            session.callerId != currentUserId &&
+                !session.activeParticipantIds.contains(currentUserId) &&
+                (st == CallStatus.MISSED || st == CallStatus.DECLINED || session.declinedParticipantIds.contains(currentUserId))
+        } else {
+            session.calleeId == currentUserId && (st == CallStatus.MISSED || st == CallStatus.DECLINED)
+        }
     }
 
     val missedCount = remember(calls, currentUserId) {
@@ -203,11 +246,20 @@ fun CallsHistoryScreen(
                 contentPadding = PaddingValues(bottom = 24.dp)
             ) {
                 items(filteredCalls, key = { it.id }) { session ->
+                    val isGroupOrComm = session.isGroupOrCommunityCall()
                     val peerId = session.peerId(currentUserId)
-                    val directoryUser = directoryUsers.firstOrNull { it.userId == peerId }
-                    val peerName = directoryUser?.username?.takeIf { it.isNotBlank() }
-                        ?: session.peerName(currentUserId)
-                    val peerAvatar = directoryUser?.avatarUrl ?: session.peerAvatarUrl(currentUserId)
+                    val directoryUser = if (isGroupOrComm) null else directoryUsers.firstOrNull { it.userId == peerId }
+                    val peerName = if (isGroupOrComm) {
+                        session.displayTitle(currentUserId)
+                    } else {
+                        directoryUser?.username?.takeIf { it.isNotBlank() }
+                            ?: session.peerName(currentUserId)
+                    }
+                    val peerAvatar = if (isGroupOrComm) {
+                        session.calleeAvatarUrl
+                    } else {
+                        directoryUser?.avatarUrl ?: session.peerAvatarUrl(currentUserId)
+                    }
                     val peerProfile = directoryUser ?: UserProfile(
                         userId = peerId,
                         displayName = peerName,
@@ -229,6 +281,7 @@ fun CallsHistoryScreen(
                             avatarUrl = peerAvatar,
                             isOnline = directoryUser?.isOnline ?: false,
                             availabilityStatus = directoryUser?.resolvedAvailability(),
+                            isGroup = isGroupOrComm,
                             size = 48.dp
                         )
 
@@ -245,6 +298,22 @@ fun CallsHistoryScreen(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false)
                                 )
+                                if (isGroupOrComm) {
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = SatElectricBlue.copy(alpha = 0.16f)
+                                    ) {
+                                        Text(
+                                            text = if (session.isCommunityCall()) "Community" else "Group",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontSize = 10.sp,
+                                            color = SatElectricBlue,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
                                 if (session.isVideoCall()) {
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Surface(
@@ -315,7 +384,13 @@ fun CallsHistoryScreen(
                         }
 
                         IconButton(
-                            onClick = { launchRedial(peerProfile, false) },
+                            onClick = {
+                                if (isGroupOrComm) {
+                                    launchGroupRedial(session, false)
+                                } else {
+                                    launchRedial(peerProfile, false)
+                                }
+                            },
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .testTag("call_history_voice_button_${session.id}")
@@ -329,7 +404,13 @@ fun CallsHistoryScreen(
                         }
 
                         IconButton(
-                            onClick = { launchRedial(peerProfile, true) },
+                            onClick = {
+                                if (isGroupOrComm) {
+                                    launchGroupRedial(session, true)
+                                } else {
+                                    launchRedial(peerProfile, true)
+                                }
+                            },
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .testTag("call_history_video_button_${session.id}")

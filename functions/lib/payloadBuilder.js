@@ -14,6 +14,10 @@ function formatMessagePreview(message = {}) {
       return text ? `📷 ${text}` : "📷 Photo";
     case "video":
       return text ? `🎥 ${text}` : "🎥 Video clip";
+    case "sticker":
+      return text ? `🎭 ${text}` : "🎭 Sticker";
+    case "gif":
+      return text ? `🎞️ ${text}` : "🎞️ GIF";
     case "file":
       return `📎 ${clip(message.fileName || "Document", 120)}`;
     case "audio":

@@ -153,7 +153,7 @@ service cloud.firestore {
              data.senderName is string && data.senderName.size() <= 100 &&
              data.text is string && data.text.size() <= 10000 &&
              data.memberIds is list && data.memberIds.size() <= 100 &&
-             (!('type' in data) || data.type in ['text', 'image', 'file', 'audio', 'video']) &&
+             (!('type' in data) || data.type in ['text', 'image', 'file', 'audio', 'video', 'sticker', 'gif']) &&
              (!('attachmentUrl' in data) || data.attachmentUrl == null || (data.attachmentUrl is string && data.attachmentUrl.size() <= 500000)) &&
              (!('replyToId' in data) || data.replyToId == null || (data.replyToId is string && data.replyToId.size() <= 128)) &&
              (!('replyToText' in data) || data.replyToText == null || (data.replyToText is string && data.replyToText.size() <= 500)) &&
@@ -222,7 +222,8 @@ service cloud.firestore {
              data.creatorId is string && data.creatorId.size() <= 128 &&
              (!('adminIds' in data) || data.adminIds == null || (data.adminIds is list && data.adminIds.size() <= 50)) &&
              (!('memberIds' in data) || data.memberIds == null || (data.memberIds is list && data.memberIds.size() <= 2000)) &&
-             (!('subgroupChatIds' in data) || data.subgroupChatIds == null || (data.subgroupChatIds is list && data.subgroupChatIds.size() <= 100));
+             (!('subgroupChatIds' in data) || data.subgroupChatIds == null || (data.subgroupChatIds is list && data.subgroupChatIds.size() <= 100)) &&
+             (!('announcementsChatId' in data) || data.announcementsChatId == null || (data.announcementsChatId is string && data.announcementsChatId.size() <= 128));
     }
 
     function isValidInviteLink(data) {
@@ -239,15 +240,24 @@ service cloud.firestore {
     function isValidCall(data) {
       return data.id is string && isValidId(data.id) &&
              (!('chatId' in data) || data.chatId == null || (data.chatId is string && data.chatId.size() <= 128)) &&
+             (!('callScope' in data) || data.callScope == null || data.callScope in ['direct', 'group', 'community']) &&
+             (!('groupTitle' in data) || data.groupTitle == null || (data.groupTitle is string && data.groupTitle.size() <= 120)) &&
+             (!('communityId' in data) || data.communityId == null || (data.communityId is string && data.communityId.size() <= 128)) &&
              data.callerId is string && isValidId(data.callerId) &&
              data.callerName is string && data.callerName.size() >= 1 && data.callerName.size() <= 100 &&
              (!('callerAvatarUrl' in data) || data.callerAvatarUrl == null || (data.callerAvatarUrl is string && data.callerAvatarUrl.size() <= 500000)) &&
              data.calleeId is string && isValidId(data.calleeId) &&
              data.calleeName is string && data.calleeName.size() >= 1 && data.calleeName.size() <= 100 &&
              (!('calleeAvatarUrl' in data) || data.calleeAvatarUrl == null || (data.calleeAvatarUrl is string && data.calleeAvatarUrl.size() <= 500000)) &&
-             data.participantIds is list && data.participantIds.size() >= 2 && data.participantIds.size() <= 100 &&
+             data.participantIds is list && data.participantIds.size() <= 100 &&
              data.callerId in data.participantIds &&
-             data.calleeId in data.participantIds &&
+             (
+               (('callScope' in data) && data.callScope in ['group', 'community']) ?
+               data.participantIds.size() >= 1 :
+               (data.participantIds.size() >= 2 && data.calleeId in data.participantIds)
+             ) &&
+             (!('activeParticipantIds' in data) || (data.activeParticipantIds is list && data.activeParticipantIds.size() <= 100)) &&
+             (!('declinedParticipantIds' in data) || (data.declinedParticipantIds is list && data.declinedParticipantIds.size() <= 100)) &&
              data.callType in ['audio', 'video'] &&
              data.status in ['ringing', 'active', 'ended', 'declined', 'missed'] &&
              (!('offerSdp' in data) || data.offerSdp == null || (data.offerSdp is string && data.offerSdp.size() <= 100000)) &&
@@ -272,8 +282,18 @@ service cloud.firestore {
              data.sdpMid is string && data.sdpMid.size() <= 64 &&
              data.sdpMLineIndex is int && data.sdpMLineIndex >= 0 && data.sdpMLineIndex <= 100 &&
              data.candidate is string && data.candidate.size() >= 1 && data.candidate.size() <= 4096 &&
-             data.participantIds is list && data.participantIds.size() >= 2 && data.participantIds.size() <= 100 &&
+             data.participantIds is list && data.participantIds.size() >= 1 && data.participantIds.size() <= 100 &&
              data.senderId in data.participantIds;
+    }
+
+    function isValidCustomSticker(data) {
+      return data.id is string && isValidId(data.id) &&
+             data.userId is string && isValidId(data.userId) &&
+             data.label is string && data.label.size() >= 1 && data.label.size() <= 80 &&
+             data.imageUrl is string && data.imageUrl.size() >= 1 && data.imageUrl.size() <= 500000 &&
+             data.sourceType in ['whatsapp', 'device', 'share'] &&
+             (!('linkedPhoneNumber' in data) || data.linkedPhoneNumber == null || (data.linkedPhoneNumber is string && data.linkedPhoneNumber.size() <= 30)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
     // 1. Users collection
@@ -367,6 +387,28 @@ service cloud.firestore {
         allow delete: if isSignedIn() &&
                          isValidId(userId) &&
                          isValidId(chatId) &&
+                         request.auth.uid == userId;
+      }
+
+      // User-imported WhatsApp / custom stickers vault synced with linked phone number
+      match /customStickers/{stickerId} {
+        allow get, list: if isSignedIn() &&
+                              isValidId(userId) &&
+                              request.auth.uid == userId;
+
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(stickerId) &&
+                         request.auth.uid == userId &&
+                         incoming().id == stickerId &&
+                         incoming().userId == request.auth.uid &&
+                         isValidCustomSticker(incoming());
+
+        allow update: if false;
+
+        allow delete: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(stickerId) &&
                          request.auth.uid == userId;
       }
     }
@@ -675,7 +717,7 @@ service cloud.firestore {
                            (!incoming().diff(existing()).affectedKeys().hasAny(['adminIds']) ||
                             (incoming().adminIds is list && existing().creatorId in incoming().adminIds))
                          ) ||
-                         incoming().diff(existing()).affectedKeys().hasOnly(['memberIds', 'subgroupChatIds'])
+                         incoming().diff(existing()).affectedKeys().hasOnly(['memberIds', 'subgroupChatIds', 'updatedAt'])
                        );
 
       allow delete: if isSignedIn() &&
@@ -781,14 +823,15 @@ service cloud.firestore {
       allow update: if isSignedIn() &&
                        isValidId(callId) &&
                        request.auth.uid in existing().participantIds &&
-                       isValidCall(incoming()) &&
                        !(existing().status in ['ended', 'declined', 'missed']) &&
+                       isValidCall(incoming()) &&
                        incoming().id == existing().id &&
                        incoming().callerId == existing().callerId &&
                        incoming().calleeId == existing().calleeId &&
                        incoming().participantIds == existing().participantIds &&
                        incoming().callType == existing().callType &&
                        incoming().createdAt == existing().createdAt &&
+                       (!('callScope' in existing()) || incoming().callScope == existing().callScope) &&
                        (
                          (
                            request.auth.uid == existing().callerId &&
@@ -802,6 +845,32 @@ service cloud.firestore {
                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'answerSdp', 'answerType', 'answeredAt', 'updatedAt'])
                          ) ||
                          (
+                           ('callScope' in existing()) &&
+                           existing().callScope in ['group', 'community'] &&
+                           existing().status in ['ringing', 'active'] &&
+                           incoming().status == 'active' &&
+                           (!('activeParticipantIds' in incoming()) || request.auth.uid in incoming().activeParticipantIds) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'activeParticipantIds', 'declinedParticipantIds', 'answerSdp', 'answerType', 'answeredAt', 'updatedAt'])
+                         ) ||
+                         (
+                           ('callScope' in existing()) &&
+                           existing().callScope in ['group', 'community'] &&
+                           request.auth.uid != existing().callerId &&
+                           existing().status in ['ringing', 'active'] &&
+                           incoming().status == existing().status &&
+                           request.auth.uid in incoming().declinedParticipantIds &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['declinedParticipantIds', 'updatedAt'])
+                         ) ||
+                         (
+                           ('callScope' in existing()) &&
+                           existing().callScope in ['group', 'community'] &&
+                           existing().status == 'active' &&
+                           incoming().status == 'active' &&
+                           !(request.auth.uid in incoming().activeParticipantIds) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['activeParticipantIds', 'mutedParticipantIds', 'videoDisabledParticipantIds', 'updatedAt'])
+                         ) ||
+                         (
+                           (!('callScope' in existing()) || existing().callScope == 'direct') &&
                            request.auth.uid != existing().callerId &&
                            existing().status == 'ringing' &&
                            incoming().status == 'declined' &&
@@ -824,7 +893,7 @@ service cloud.firestore {
                            existing().status == 'active' &&
                            incoming().status == 'ended' &&
                            incoming().endedBy == request.auth.uid &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'endedBy', 'endedAt', 'durationSeconds', 'updatedAt'])
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'activeParticipantIds', 'endedBy', 'endedAt', 'durationSeconds', 'updatedAt'])
                          )
                        );
 

@@ -103,6 +103,7 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.SmallFloatingActionButton
@@ -159,7 +160,9 @@ import com.example.audio.VoicePlayerManager
 import com.example.audio.VoiceRecorderManager
 import com.example.audio.formatAudioDuration
 import com.example.data.model.AvailabilityStatus
+import com.example.data.model.CallSession
 import com.example.data.model.Chat
+import com.example.data.model.CustomSticker
 import com.example.data.model.Message
 import com.example.data.model.UserProfile
 import com.example.ui.components.EmptyStateView
@@ -169,6 +172,7 @@ import com.example.ui.components.MessageStatusIndicator
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VoicePreviewComposerBar
 import com.example.ui.components.VoiceRecordingComposerBar
+import com.example.ui.components.WhatsAppStickerImportDialog
 import com.example.ui.components.availabilityColor
 import com.example.ui.theme.SatElectricBlue
 import com.example.ui.theme.SatIncomingBubbleDark
@@ -179,6 +183,16 @@ import com.example.ui.theme.SatSlate400
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.ui.theme.SatTeal
 import com.example.ui.theme.SatErrorRed
+import androidx.compose.foundation.content.MediaType
+import androidx.compose.foundation.content.ReceiveContentListener
+import androidx.compose.foundation.content.consume
+import androidx.compose.foundation.content.contentReceiver
+import androidx.compose.foundation.content.hasMediaType
+import androidx.compose.material.icons.filled.EmojiEmotions
+import androidx.compose.material.icons.filled.Gif
+import androidx.compose.material.icons.filled.Keyboard
+import com.example.media.StickerGifCatalog
+import com.example.ui.components.StickerGifPickerTray
 import com.example.util.MediaAttachmentHelper
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -212,7 +226,7 @@ private fun formatFileSize(bytes: Long): String {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ChatScreen(
     chat: Chat,
@@ -238,6 +252,16 @@ fun ChatScreen(
     onTogglePinChat: ((Boolean) -> Unit)? = null,
     onStartVoiceCall: (() -> Unit)? = null,
     onStartVideoCall: (() -> Unit)? = null,
+    activeGroupCall: CallSession? = null,
+    onJoinActiveCall: ((CallSession) -> Unit)? = null,
+    onAddGroupMembers: ((List<String>) -> Unit)? = null,
+    customStickers: List<CustomSticker> = emptyList(),
+    linkedPhoneNumber: String? = null,
+    isImportingStickers: Boolean = false,
+    onLinkPhoneNumberForStickers: (String) -> Unit = {},
+    onImportWhatsAppStickers: (List<Uri>) -> Unit = {},
+    onDeleteCustomSticker: (String) -> Unit = {},
+    onSyncWhatsAppStickerVault: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -252,6 +276,8 @@ fun ChatScreen(
     var showDeleteChatDialog by remember { mutableStateOf(false) }
     var fullScreenImageUri by remember { mutableStateOf<String?>(null) }
     var fullScreenVideoUri by remember { mutableStateOf<String?>(null) }
+    var showStickerGifPicker by remember(chat.id) { mutableStateOf(false) }
+    var showWhatsAppImportDialog by remember(chat.id) { mutableStateOf(false) }
 
     // In-chat keyword search state
     var isMessageSearchActive by remember(chat.id) { mutableStateOf(false) }
@@ -262,11 +288,13 @@ fun ChatScreen(
     var pendingCallType by remember { mutableStateOf<String?>(null) }
 
     BackHandler {
-        if (isMessageSearchActive) {
-            isMessageSearchActive = false
-            messageSearchQuery = ""
-        } else {
-            onBack()
+        when {
+            showStickerGifPicker -> showStickerGifPicker = false
+            isMessageSearchActive -> {
+                isMessageSearchActive = false
+                messageSearchQuery = ""
+            }
+            else -> onBack()
         }
     }
 
@@ -288,10 +316,12 @@ fun ChatScreen(
         when (requestedType) {
             "video" -> onStartVideoCall?.invoke()
             "audio" -> onStartVoiceCall?.invoke()
+            "join_video", "join_audio" -> activeGroupCall?.let { onJoinActiveCall?.invoke(it) }
         }
     }
 
     val launchCallWithPermissions: (String) -> Unit = { callType ->
+        val needsCamera = callType == "video" || callType == "join_video"
         val hasMic = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.RECORD_AUDIO
@@ -302,13 +332,13 @@ fun ChatScreen(
         ) == PackageManager.PERMISSION_GRANTED
         val missing = buildList {
             if (!hasMic) add(Manifest.permission.RECORD_AUDIO)
-            if (callType == "video" && !hasCam) add(Manifest.permission.CAMERA)
+            if (needsCamera && !hasCam) add(Manifest.permission.CAMERA)
         }
         if (missing.isEmpty()) {
-            if (callType == "video") {
-                onStartVideoCall?.invoke()
-            } else {
-                onStartVoiceCall?.invoke()
+            when (callType) {
+                "video" -> onStartVideoCall?.invoke()
+                "audio" -> onStartVoiceCall?.invoke()
+                "join_video", "join_audio" -> activeGroupCall?.let { onJoinActiveCall?.invoke(it) }
             }
         } else {
             pendingCallType = callType
@@ -469,6 +499,90 @@ fun ChatScreen(
         }
     }
 
+    val customStickerPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val encodedResult = MediaAttachmentHelper.encodeCustomSticker(context, uri)
+            if (encodedResult.errorMessage != null) {
+                Toast.makeText(context, encodedResult.errorMessage, Toast.LENGTH_LONG).show()
+                return@rememberLauncherForActivityResult
+            }
+            showStickerGifPicker = false
+            pendingMediaUri = uri
+            pendingMediaType = encodedResult.type
+            pendingMediaName = encodedResult.fileName
+            pendingMediaSize = encodedResult.fileSizeBytes
+            pendingEncodedPayload = encodedResult.dataUrlOrUri
+            mediaCaption = ""
+            showMediaPreviewDialog = true
+        }
+    }
+
+    val deviceGifPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val encodedResult = MediaAttachmentHelper.encodeVisualMedia(context, uri)
+            if (encodedResult.errorMessage != null) {
+                Toast.makeText(context, encodedResult.errorMessage, Toast.LENGTH_LONG).show()
+                return@rememberLauncherForActivityResult
+            }
+            showStickerGifPicker = false
+            pendingMediaUri = uri
+            pendingMediaType = encodedResult.type
+            pendingMediaName = encodedResult.fileName
+            pendingMediaSize = encodedResult.fileSizeBytes
+            pendingEncodedPayload = encodedResult.dataUrlOrUri
+            mediaCaption = ""
+            showMediaPreviewDialog = true
+        }
+    }
+
+    val whatsappStickerPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) {
+            onImportWhatsAppStickers(uris)
+        }
+    }
+
+    // Native keyboard (Gboard / IME) rich GIF & sticker commitContent receiver
+    val imeContentReceiver = remember(context) {
+        ReceiveContentListener { transferableContent ->
+            if (!transferableContent.hasMediaType(MediaType.Image)) {
+                return@ReceiveContentListener transferableContent
+            }
+            var handledAny = false
+            val remaining = transferableContent.consume { item ->
+                val uri = item.uri
+                if (uri != null && !handledAny) {
+                    val encodedResult = MediaAttachmentHelper.encodeVisualMedia(context, uri)
+                    if (encodedResult.errorMessage == null && encodedResult.dataUrlOrUri.isNotBlank()) {
+                        handledAny = true
+                        showStickerGifPicker = false
+                        pendingMediaUri = uri
+                        pendingMediaType = encodedResult.type
+                        pendingMediaName = encodedResult.fileName
+                        pendingMediaSize = encodedResult.fileSizeBytes
+                        pendingEncodedPayload = encodedResult.dataUrlOrUri
+                        mediaCaption = ""
+                        showMediaPreviewDialog = true
+                        true
+                    } else {
+                        if (encodedResult.errorMessage != null) {
+                            Toast.makeText(context, encodedResult.errorMessage, Toast.LENGTH_LONG).show()
+                        }
+                        false
+                    }
+                } else {
+                    false
+                }
+            }
+            remaining
+        }
+    }
+
     val documentPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -545,6 +659,7 @@ fun ChatScreen(
             },
             onClearChat = onClearChat,
             onDeleteChat = onDeleteChat,
+            onAddGroupMembers = onAddGroupMembers,
             onShareGroupInvite = onShareGroupInvite,
             onToggleGroupAdmin = onToggleGroupAdmin,
             onUpdateGroupIcon = onUpdateGroupIcon,
@@ -724,27 +839,31 @@ fun ChatScreen(
                         }
                     },
                     actions = {
-                        if (!isGroup && otherUserId != null && onStartVoiceCall != null) {
+                        if ((isGroup || otherUserId != null) && onStartVoiceCall != null) {
                             IconButton(
                                 onClick = { launchCallWithPermissions("audio") },
                                 modifier = Modifier.testTag("chat_voice_call_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Call,
-                                    contentDescription = stringResource(R.string.call_voice_label),
+                                    contentDescription = stringResource(
+                                        if (isGroup) R.string.call_group_voice_label else R.string.call_voice_label
+                                    ),
                                     tint = SatElectricBlue
                                 )
                             }
                         }
 
-                        if (!isGroup && otherUserId != null && onStartVideoCall != null) {
+                        if ((isGroup || otherUserId != null) && onStartVideoCall != null) {
                             IconButton(
                                 onClick = { launchCallWithPermissions("video") },
                                 modifier = Modifier.testTag("chat_video_call_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Videocam,
-                                    contentDescription = stringResource(R.string.call_video_label),
+                                    contentDescription = stringResource(
+                                        if (isGroup) R.string.call_group_video_label else R.string.call_video_label
+                                    ),
                                     tint = SatTeal
                                 )
                             }
@@ -950,6 +1069,57 @@ fun ChatScreen(
                         onSelectUser = onSwitchUser
                     )
                 }
+
+                // Live ongoing Group Call banner when a call is active in this group room
+                AnimatedVisibility(visible = isGroup && activeGroupCall != null && onJoinActiveCall != null) {
+                    activeGroupCall?.let { liveCall ->
+                        val activeCount = liveCall.activeParticipantIds.size.coerceAtLeast(1)
+                        Surface(
+                            color = SatOnlineGreen.copy(alpha = 0.16f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("chat_active_group_call_banner")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (liveCall.isVideoCall()) Icons.Default.Videocam else Icons.Default.Call,
+                                    contentDescription = null,
+                                    tint = SatOnlineGreen,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "${if (liveCall.isVideoCall()) "Group Video" else "Group Voice"} Call Live • $activeCount in call",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = SatOnlineGreen,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Button(
+                                    onClick = {
+                                        launchCallWithPermissions(
+                                            if (liveCall.isVideoCall()) "join_video" else "join_audio"
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(20.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = SatOnlineGreen,
+                                        contentColor = Color.White
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                                    modifier = Modifier.testTag("chat_join_group_call_button")
+                                ) {
+                                    Text(stringResource(R.string.call_join_active), fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         },
         bottomBar = {
@@ -1072,6 +1242,17 @@ fun ChatScreen(
                                     onDismissRequest = { showAttachmentMenu = false }
                                 ) {
                                     DropdownMenuItem(
+                                        text = { Text("Stickers & GIFs") },
+                                        leadingIcon = {
+                                            Icon(imageVector = Icons.Default.EmojiEmotions, contentDescription = null, tint = SatElectricBlue)
+                                        },
+                                        onClick = {
+                                            showAttachmentMenu = false
+                                            showStickerGifPicker = true
+                                        },
+                                        modifier = Modifier.testTag("pick_sticker_gif_menu_item")
+                                    )
+                                    DropdownMenuItem(
                                         text = { Text("Photo & Video") },
                                         leadingIcon = {
                                             Icon(imageVector = Icons.Default.Image, contentDescription = null, tint = SatElectricBlue)
@@ -1128,6 +1309,18 @@ fun ChatScreen(
                                 value = inputText,
                                 onValueChange = { inputText = it },
                                 placeholder = { Text("Type a message to $title...") },
+                                trailingIcon = {
+                                    IconButton(
+                                        onClick = { showStickerGifPicker = !showStickerGifPicker },
+                                        modifier = Modifier.testTag("sticker_gif_picker_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (showStickerGifPicker) Icons.Default.Keyboard else Icons.Default.EmojiEmotions,
+                                            contentDescription = stringResource(R.string.sticker_gif_picker_cd),
+                                            tint = if (showStickerGifPicker) SatElectricBlue else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                },
                                 maxLines = 4,
                                 shape = RoundedCornerShape(22.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
@@ -1136,6 +1329,7 @@ fun ChatScreen(
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
+                                    .contentReceiver(imeContentReceiver)
                                     .testTag("message_input_field")
                             )
 
@@ -1152,6 +1346,7 @@ fun ChatScreen(
                                 if (hasText) {
                                     IconButton(
                                         onClick = {
+                                            showStickerGifPicker = false
                                             onSendMessage(inputText, "text", null)
                                             inputText = ""
                                         },
@@ -1170,7 +1365,10 @@ fun ChatScreen(
                                     }
                                 } else {
                                     IconButton(
-                                        onClick = requestOrStartVoiceRecording,
+                                        onClick = {
+                                            showStickerGifPicker = false
+                                            requestOrStartVoiceRecording()
+                                        },
                                         modifier = Modifier
                                             .size(48.dp)
                                             .minimumInteractiveComponentSize()
@@ -1189,6 +1387,86 @@ fun ChatScreen(
                         }
                     }
                 }
+
+                // Expandable Sticker & GIF Picker Tray
+                AnimatedVisibility(
+                    visible = showStickerGifPicker && !isRecordingAudio && recordedPreviewClip == null,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    StickerGifPickerTray(
+                        onSelectSticker = { sticker ->
+                            showStickerGifPicker = false
+                            if (onSendMediaMessage != null) {
+                                onSendMediaMessage("", "sticker", sticker.uri, sticker.label, null, null)
+                            } else {
+                                onSendMessage("", "sticker", sticker.uri)
+                            }
+                        },
+                        onSelectGif = { gif ->
+                            showStickerGifPicker = false
+                            if (onSendMediaMessage != null) {
+                                onSendMediaMessage("", "gif", gif.uri, gif.label, null, null)
+                            } else {
+                                onSendMessage("", "gif", gif.uri)
+                            }
+                        },
+                        onPickCustomSticker = {
+                            customStickerPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        onPickDeviceGif = {
+                            deviceGifPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        customStickers = customStickers,
+                        onSelectCustomSticker = { customSticker ->
+                            showStickerGifPicker = false
+                            if (onSendMediaMessage != null) {
+                                onSendMediaMessage("", "sticker", customSticker.imageUrl, customSticker.label, null, null)
+                            } else {
+                                onSendMessage("", "sticker", customSticker.imageUrl)
+                            }
+                        },
+                        onDeleteCustomSticker = { customSticker ->
+                            onDeleteCustomSticker(customSticker.id)
+                        },
+                        onOpenWhatsAppImport = {
+                            showWhatsAppImportDialog = true
+                        },
+                        onClose = { showStickerGifPicker = false }
+                    )
+                }
+            }
+
+            if (showWhatsAppImportDialog) {
+                WhatsAppStickerImportDialog(
+                    linkedPhoneNumber = linkedPhoneNumber,
+                    customStickers = customStickers,
+                    isImporting = isImportingStickers,
+                    onSavePhoneNumber = onLinkPhoneNumberForStickers,
+                    onSyncVault = onSyncWhatsAppStickerVault,
+                    onImportStickerFiles = {
+                        whatsappStickerPickerLauncher.launch(
+                            arrayOf("image/webp", "image/png", "image/gif", "image/*")
+                        )
+                    },
+                    onSelectSticker = { customSticker ->
+                        showWhatsAppImportDialog = false
+                        showStickerGifPicker = false
+                        if (onSendMediaMessage != null) {
+                            onSendMediaMessage("", "sticker", customSticker.imageUrl, customSticker.label, null, null)
+                        } else {
+                            onSendMessage("", "sticker", customSticker.imageUrl)
+                        }
+                    },
+                    onDeleteSticker = { customSticker ->
+                        onDeleteCustomSticker(customSticker.id)
+                    },
+                    onDismiss = { showWhatsAppImportDialog = false }
+                )
             }
         },
         modifier = modifier
@@ -1390,6 +1668,8 @@ fun ChatScreen(
                     Text(
                         text = when (pendingMediaType) {
                             "image" -> "Send Photo"
+                            "gif" -> "Send Animated GIF"
+                            "sticker" -> "Send Custom Sticker"
                             "video" -> "Send Video Clip"
                             else -> "Send Document"
                         },
@@ -1399,11 +1679,11 @@ fun ChatScreen(
                     Spacer(modifier = Modifier.height(12.dp))
 
                     when (pendingMediaType) {
-                        "image" -> {
+                        "image", "gif", "sticker" -> {
                             AsyncImage(
                                 model = pendingMediaUri,
                                 contentDescription = "Preview",
-                                contentScale = ContentScale.Crop,
+                                contentScale = if (pendingMediaType == "sticker") ContentScale.Fit else ContentScale.Crop,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(200.dp)

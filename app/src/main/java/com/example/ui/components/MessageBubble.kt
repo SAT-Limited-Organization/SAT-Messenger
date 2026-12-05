@@ -152,19 +152,24 @@ fun MessageBubble(
         )
     }
 
+    val isBorderlessSticker = message.type == "sticker" && !message.deleted && !message.attachmentUrl.isNullOrBlank()
+
     // Outgoing vs Incoming Color Scheme
     val bubbleColor = when {
+        isBorderlessSticker -> Color.Transparent
         isOutgoing -> SatOutgoingBubble
         isDark -> SatIncomingBubbleDark
         else -> SatIncomingBubbleLight
     }
 
     val textColor = when {
+        isBorderlessSticker -> MaterialTheme.colorScheme.onSurface
         isOutgoing -> Color.White
         else -> MaterialTheme.colorScheme.onSurface
     }
 
     val secondaryTextColor = when {
+        isBorderlessSticker -> MaterialTheme.colorScheme.onSurfaceVariant
         isOutgoing -> Color.White.copy(alpha = 0.75f)
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
@@ -179,6 +184,7 @@ fun MessageBubble(
     // Border: Highlighted search match or subtle delineation for incoming bubbles in dark theme
     val bubbleBorder = when {
         isSearchHighlighted -> BorderStroke(2.dp, SatTeal)
+        isBorderlessSticker -> null
         !isOutgoing && isDark -> BorderStroke(0.5.dp, SatNavyBorder.copy(alpha = 0.6f))
         else -> null
     }
@@ -196,7 +202,9 @@ fun MessageBubble(
                 colors = CardDefaults.cardColors(containerColor = bubbleColor),
                 shape = bubbleShape,
                 border = bubbleBorder,
-                elevation = CardDefaults.cardElevation(defaultElevation = if (isOutgoing) 1.5.dp else 0.5.dp),
+                elevation = CardDefaults.cardElevation(
+                    defaultElevation = if (isBorderlessSticker) 0.dp else if (isOutgoing) 1.5.dp else 0.5.dp
+                ),
                 modifier = Modifier
                     .widthIn(min = 80.dp, max = 320.dp)
                     .combinedClickable(
@@ -214,10 +222,10 @@ fun MessageBubble(
                             )
                         )
                         .padding(
-                            start = 12.dp,
-                            end = 12.dp,
-                            top = 8.dp,
-                            bottom = 6.dp
+                            start = if (isBorderlessSticker) 4.dp else 12.dp,
+                            end = if (isBorderlessSticker) 4.dp else 12.dp,
+                            top = if (isBorderlessSticker) 4.dp else 8.dp,
+                            bottom = if (isBorderlessSticker) 4.dp else 6.dp
                         )
                 ) {
                     // Group Chat Sender Attribution for Incoming Messages
@@ -295,6 +303,74 @@ fun MessageBubble(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
+                            }
+                        }
+                    }
+
+                    // Rich Media: Sticker (borderless die-cut artwork)
+                    if (isBorderlessSticker) {
+                        val stickerUrl = message.attachmentUrl!!
+                        val stickerRequest = rememberDecodedImageRequest(stickerUrl, crossfade = false)
+                        Box(
+                            modifier = Modifier
+                                .size(156.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .combinedClickable(
+                                    onClick = { onImageClick?.invoke(stickerUrl) },
+                                    onLongClick = { showActionMenu = true }
+                                )
+                                .testTag("sticker_attachment_${message.id}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            AsyncImage(
+                                model = stickerRequest ?: stickerUrl,
+                                contentDescription = message.fileName?.takeIf { it.isNotBlank() } ?: "Sticker",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.size(152.dp)
+                            )
+                        }
+                    }
+
+                    // Rich Media: Animated GIF
+                    if (message.type == "gif" && !message.deleted && !message.attachmentUrl.isNullOrBlank()) {
+                        val gifUrl = message.attachmentUrl
+                        Box(
+                            modifier = Modifier
+                                .widthIn(min = 190.dp, max = 270.dp)
+                                .fillMaxWidth()
+                                .padding(bottom = 6.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF0A2540))
+                                .combinedClickable(
+                                    onClick = { onImageClick?.invoke(gifUrl) },
+                                    onLongClick = { showActionMenu = true }
+                                )
+                                .testTag("gif_attachment_${message.id}")
+                        ) {
+                            val gifRequest = rememberDecodedImageRequest(gifUrl, crossfade = false)
+                            AsyncImage(
+                                model = gifRequest ?: gifUrl,
+                                contentDescription = message.fileName?.takeIf { it.isNotBlank() } ?: "Animated GIF",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(176.dp)
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color.Black.copy(alpha = 0.65f),
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(8.dp)
+                            ) {
+                                Text(
+                                    text = "GIF",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = SatTeal,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
                             }
                         }
                     }
@@ -625,27 +701,56 @@ fun MessageBubble(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(2.dp))
+                    Spacer(modifier = Modifier.height(if (isBorderlessSticker) 4.dp else 2.dp))
 
                     // Message Timestamp & Delivery Indicator Row
-                    Row(
-                        modifier = Modifier.align(Alignment.End),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = formatBubbleTime(message.createdAt?.toDate()),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontSize = 10.sp,
-                            color = secondaryTextColor
-                        )
-                        if (isOutgoing) {
-                            val isSeenByOthers = message.readBy.filterKeys { it != message.senderId }.values.any { it } || message.status == "read"
-                            Spacer(modifier = Modifier.width(4.dp))
-                            MessageStatusIndicator(
-                                status = message.status,
-                                isOutgoing = true,
-                                isRead = isSeenByOthers
+                    if (isBorderlessSticker) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFF0A2540).copy(alpha = 0.72f),
+                            modifier = Modifier.align(Alignment.End)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = formatBubbleTime(message.createdAt?.toDate()),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontSize = 10.sp,
+                                    color = Color.White.copy(alpha = 0.9f)
+                                )
+                                if (isOutgoing) {
+                                    val isSeenByOthers = message.readBy.filterKeys { it != message.senderId }.values.any { it } || message.status == "read"
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    MessageStatusIndicator(
+                                        status = message.status,
+                                        isOutgoing = true,
+                                        isRead = isSeenByOthers
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.align(Alignment.End),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = formatBubbleTime(message.createdAt?.toDate()),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 10.sp,
+                                color = secondaryTextColor
                             )
+                            if (isOutgoing) {
+                                val isSeenByOthers = message.readBy.filterKeys { it != message.senderId }.values.any { it } || message.status == "read"
+                                Spacer(modifier = Modifier.width(4.dp))
+                                MessageStatusIndicator(
+                                    status = message.status,
+                                    isOutgoing = true,
+                                    isRead = isSeenByOthers
+                                )
+                            }
                         }
                     }
 
