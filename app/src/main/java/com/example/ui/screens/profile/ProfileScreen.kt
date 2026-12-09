@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AlternateEmail
+import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.CheckCircle
@@ -49,6 +50,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PermMedia
@@ -170,6 +172,13 @@ fun ProfileScreen(
     onSelectThemeMode: (ThemeMode) -> Unit = {},
     fcmToken: String? = null,
     onRefreshFcmToken: () -> Unit = {},
+    backgroundRunningEnabled: Boolean = true,
+    isBackgroundServiceActive: Boolean = false,
+    isIgnoringBatteryOptimizations: Boolean = false,
+    onToggleBackgroundRunning: (Boolean) -> Unit = {},
+    onOpenBatterySettings: () -> Unit = {},
+    onOpenChatThemes: (() -> Unit)? = null,
+    onOpenVideoTutorials: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
@@ -923,6 +932,27 @@ fun ProfileScreen(
                                 )
                             }
                         }
+
+                        if (onOpenChatThemes != null) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            OutlinedButton(
+                                onClick = onOpenChatThemes,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("profile_chat_themes_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Palette,
+                                    contentDescription = null,
+                                    tint = SatElectricBlue,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(stringResource(R.string.profile_customize_chat_themes))
+                            }
+                        }
                     }
                 }
 
@@ -1211,6 +1241,109 @@ fun ProfileScreen(
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text("Copy Token", maxLines = 1)
                                 }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = stringResource(R.string.bg_running_title),
+                                        fontWeight = FontWeight.SemiBold,
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = when {
+                                            isBackgroundServiceActive -> SatOnlineGreen.copy(alpha = 0.15f)
+                                            backgroundRunningEnabled -> SatElectricBlue.copy(alpha = 0.14f)
+                                            else -> MaterialTheme.colorScheme.surfaceVariant
+                                        }
+                                    ) {
+                                        Text(
+                                            text = when {
+                                                isBackgroundServiceActive -> "Active"
+                                                backgroundRunningEnabled -> "Enabled"
+                                                else -> "Paused"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = when {
+                                                isBackgroundServiceActive -> SatOnlineGreen
+                                                backgroundRunningEnabled -> SatElectricBlue
+                                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier
+                                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                                .testTag("background_running_status_badge")
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = stringResource(R.string.bg_running_subtitle),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Switch(
+                                checked = backgroundRunningEnabled,
+                                onCheckedChange = onToggleBackgroundRunning,
+                                modifier = Modifier.testTag("background_running_switch")
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.bg_battery_title),
+                                    fontWeight = FontWeight.Medium,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                Text(
+                                    text = if (isIgnoringBatteryOptimizations) {
+                                        "Unrestricted battery mode is active for reliable sync."
+                                    } else {
+                                        "Allow unrestricted background battery if your phone pauses notifications."
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isIgnoringBatteryOptimizations) SatOnlineGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.testTag("background_battery_status_text")
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            OutlinedButton(
+                                onClick = onOpenBatterySettings,
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("open_battery_settings_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.BatteryChargingFull,
+                                    contentDescription = null,
+                                    tint = SatElectricBlue,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(stringResource(R.string.bg_battery_open_settings), maxLines = 1)
                             }
                         }
                     }
@@ -1541,6 +1674,21 @@ fun ProfileScreen(
                     Icon(imageVector = Icons.Default.HelpOutline, contentDescription = null, tint = SatTeal)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("User Manual & System Guide")
+                }
+
+                if (onOpenVideoTutorials != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = onOpenVideoTutorials,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("open_video_tutorials_profile_button")
+                    ) {
+                        Icon(imageVector = Icons.Default.OndemandVideo, contentDescription = null, tint = SatElectricBlue)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.profile_video_tutorials_button))
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))

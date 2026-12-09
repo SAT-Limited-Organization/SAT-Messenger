@@ -12,6 +12,10 @@ object NotificationSyncPrefs {
 
     private const val PREFS_SETTINGS = "sat_notification_prefs"
     private const val KEY_SYSTEM_NOTIFICATIONS_ENABLED = "system_notifications_enabled"
+    private const val KEY_BACKGROUND_RUNNING_ENABLED = "background_running_enabled"
+
+    @Volatile
+    private var appInForeground: Boolean = false
 
     private const val PREFS_SYNC = "sat_bg_notifications_sync"
     private const val KEY_MSG_PREFIX = "notified_msgs_"
@@ -33,6 +37,23 @@ object NotificationSyncPrefs {
     fun isSystemNotificationsEnabled(context: Context): Boolean {
         return settingsPrefs(context).getBoolean(KEY_SYSTEM_NOTIFICATIONS_ENABLED, true)
     }
+
+    fun isBackgroundRunningEnabled(context: Context): Boolean {
+        return settingsPrefs(context).getBoolean(KEY_BACKGROUND_RUNNING_ENABLED, true)
+    }
+
+    @Synchronized
+    fun setBackgroundRunningEnabled(context: Context, enabled: Boolean) {
+        settingsPrefs(context).edit()
+            .putBoolean(KEY_BACKGROUND_RUNNING_ENABLED, enabled)
+            .apply()
+    }
+
+    fun setAppInForeground(inForeground: Boolean) {
+        appInForeground = inForeground
+    }
+
+    fun isAppInForeground(): Boolean = appInForeground
 
     @Synchronized
     fun setLastSignedInUserId(context: Context, userId: String) {

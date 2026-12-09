@@ -34,6 +34,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -83,6 +84,7 @@ import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Image
@@ -93,6 +95,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PlayArrow
@@ -165,6 +168,7 @@ import com.example.data.model.Chat
 import com.example.data.model.CustomSticker
 import com.example.data.model.Message
 import com.example.data.model.UserProfile
+import com.example.ui.components.ChatThemeBackdrop
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.MessageBubble
 import com.example.ui.components.rememberDecodedImageRequest
@@ -174,6 +178,11 @@ import com.example.ui.components.VoicePreviewComposerBar
 import com.example.ui.components.VoiceRecordingComposerBar
 import com.example.ui.components.WhatsAppStickerImportDialog
 import com.example.ui.components.availabilityColor
+import com.example.ui.theme.ChatMessageAnimationStyle
+import com.example.ui.theme.ChatThemeCatalog
+import com.example.ui.theme.ChatThemeConfig
+import com.example.ui.theme.ChatWallpaperPattern
+import com.example.ui.theme.ResolvedChatTheme
 import com.example.ui.theme.SatElectricBlue
 import com.example.ui.theme.SatIncomingBubbleDark
 import com.example.ui.theme.SatIncomingBubbleLight
@@ -249,6 +258,7 @@ fun ChatScreen(
     onShareGroupInvite: (() -> Unit)? = null,
     onToggleGroupAdmin: ((targetUserId: String, makeAdmin: Boolean) -> Unit)? = null,
     onUpdateGroupIcon: ((String?) -> Unit)? = null,
+    onUpdateGroupSettings: ((name: String, description: String?) -> Unit)? = null,
     onTogglePinChat: ((Boolean) -> Unit)? = null,
     onStartVoiceCall: (() -> Unit)? = null,
     onStartVideoCall: (() -> Unit)? = null,
@@ -262,6 +272,9 @@ fun ChatScreen(
     onImportWhatsAppStickers: (List<Uri>) -> Unit = {},
     onDeleteCustomSticker: (String) -> Unit = {},
     onSyncWhatsAppStickerVault: () -> Unit = {},
+    resolvedChatTheme: ResolvedChatTheme? = null,
+    messageAnimationStyle: ChatMessageAnimationStyle = ChatMessageAnimationStyle.SPRING_POP,
+    onOpenChatTheme: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -272,6 +285,7 @@ fun ChatScreen(
     var showRegisteredBar by remember { mutableStateOf(true) }
     var showParticipantsDialog by remember { mutableStateOf(false) }
     var showChatDetails by remember { mutableStateOf(false) }
+    var openDetailsGroupSettings by remember { mutableStateOf(false) }
     var showClearChatDialog by remember { mutableStateOf(false) }
     var showDeleteChatDialog by remember { mutableStateOf(false) }
     var fullScreenImageUri by remember { mutableStateOf<String?>(null) }
@@ -644,16 +658,22 @@ fun ChatScreen(
             currentUserId = currentUserId,
             messages = messages,
             directoryUsers = registeredUsers,
-            onBack = { showChatDetails = false },
+            onBack = {
+                openDetailsGroupSettings = false
+                showChatDetails = false
+            },
             onDirectMessageUser = { user ->
+                openDetailsGroupSettings = false
                 showChatDetails = false
                 onSwitchUser(user)
             },
             onBlockUser = { targetId, targetName ->
+                openDetailsGroupSettings = false
                 showChatDetails = false
                 onBlockUser(targetId, targetName)
             },
             onReportUser = { targetId, targetName ->
+                openDetailsGroupSettings = false
                 showChatDetails = false
                 onReportUser(targetId, targetName)
             },
@@ -663,31 +683,50 @@ fun ChatScreen(
             onShareGroupInvite = onShareGroupInvite,
             onToggleGroupAdmin = onToggleGroupAdmin,
             onUpdateGroupIcon = onUpdateGroupIcon,
+            onUpdateGroupSettings = onUpdateGroupSettings,
             onStartVoiceCall = onStartVoiceCall?.let {
                 {
+                    openDetailsGroupSettings = false
                     showChatDetails = false
                     launchCallWithPermissions("audio")
                 }
             },
             onStartVideoCall = onStartVideoCall?.let {
                 {
+                    openDetailsGroupSettings = false
                     showChatDetails = false
                     launchCallWithPermissions("video")
                 }
             },
             onSearchMessages = {
+                openDetailsGroupSettings = false
                 showChatDetails = false
                 isMessageSearchActive = true
-            }
+            },
+            onOpenChatTheme = onOpenChatTheme?.let { openTheme ->
+                {
+                    openDetailsGroupSettings = false
+                    showChatDetails = false
+                    openTheme()
+                }
+            },
+            initialOpenGroupSettings = openDetailsGroupSettings
         )
         return
     }
 
     val isGroup = chat.type == "group"
-    val otherUserId = chat.memberIds.firstOrNull { it != currentUserId }
+    val isSelfChat = !isGroup && chat.memberIds.isNotEmpty() && chat.memberIds.all { it == currentUserId }
+    val otherUserId = if (isSelfChat) currentUserId else chat.memberIds.firstOrNull { it != currentUserId }
     val otherUser = registeredUsers.firstOrNull { it.userId == otherUserId }
 
     val otherNameOrUsername = when {
+        isSelfChat -> {
+            val selfBase = otherUser?.displayName?.takeIf { it.isNotBlank() }
+                ?: chat.participantNames[currentUserId]?.takeIf { it.isNotBlank() }
+                ?: "You"
+            if (selfBase.endsWith("(You)")) selfBase else "$selfBase (You)"
+        }
         otherUser != null && otherUser.displayName.isNotBlank() -> otherUser.displayName
         otherUser != null && otherUser.email.isNotBlank() -> otherUser.email.substringBefore("@")
         !otherUserId.isNullOrBlank() && !chat.participantNames[otherUserId].isNullOrBlank() -> chat.participantNames[otherUserId]!!
@@ -697,7 +736,7 @@ fun ChatScreen(
     }
 
     val title = if (isGroup) chat.name?.takeIf { it.isNotBlank() } ?: "Group Room" else otherNameOrUsername
-    val isOnline = otherUser?.isOnline == true
+    val isOnline = if (isSelfChat) false else otherUser?.isOnline == true
 
     // Real-time detection of other people typing in this chat
     val typingUsers = remember(chat.isTyping, registeredUsers, currentUserId) {
@@ -743,6 +782,8 @@ fun ChatScreen(
 
     val statusSubtitle = if (isGroup) {
         "${chat.memberIds.size} registered members"
+    } else if (isSelfChat) {
+        "Message yourself"
     } else {
         val handlePrefix = if (otherUsernameHandle != null) "$otherUsernameHandle • " else ""
         if (otherAvailability != AvailabilityStatus.OFFLINE) {
@@ -940,10 +981,45 @@ fun ChatScreen(
                                 },
                                 onClick = {
                                     showMenu = false
+                                    openDetailsGroupSettings = false
                                     showChatDetails = true
                                 },
                                 modifier = Modifier.testTag("menu_chat_details")
                             )
+
+                            if (onOpenChatTheme != null) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.chat_theme_menu_label)) },
+                                    leadingIcon = {
+                                        Icon(imageVector = Icons.Default.Palette, contentDescription = null, tint = SatTeal)
+                                    },
+                                    onClick = {
+                                        showMenu = false
+                                        onOpenChatTheme()
+                                    },
+                                    modifier = Modifier.testTag("menu_chat_theme")
+                                )
+                            }
+
+                            val isCallerGroupAdmin = isGroup && (
+                                chat.createdBy == currentUserId ||
+                                    chat.adminIds.contains(currentUserId) ||
+                                    (chat.adminIds.isEmpty() && chat.createdBy.isBlank() && chat.memberIds.contains(currentUserId))
+                                )
+                            if (isCallerGroupAdmin && (onUpdateGroupSettings != null || onUpdateGroupIcon != null)) {
+                                DropdownMenuItem(
+                                    text = { Text("Group Settings") },
+                                    leadingIcon = {
+                                        Icon(imageVector = Icons.Default.Edit, contentDescription = null, tint = SatTeal)
+                                    },
+                                    onClick = {
+                                        showMenu = false
+                                        openDetailsGroupSettings = true
+                                        showChatDetails = true
+                                    },
+                                    modifier = Modifier.testTag("menu_group_settings")
+                                )
+                            }
 
                             if (onTogglePinChat != null) {
                                 DropdownMenuItem(
@@ -1471,170 +1547,239 @@ fun ChatScreen(
         },
         modifier = modifier
     ) { innerPadding ->
-        if (messages.isEmpty()) {
-            Box(
+        val isSystemOrAppDark = isSystemInDarkTheme() || MaterialTheme.colorScheme.background.value == 0xFF070F1EUL
+        val activeTheme = resolvedChatTheme ?: ChatThemeCatalog.resolve(ChatThemeConfig(), isSystemOrAppDark)
+        val hasCustomBackdrop = !activeTheme.customWallpaperUri.isNullOrBlank() ||
+            activeTheme.wallpaperDrawableRes != null ||
+            activeTheme.patternStyle != ChatWallpaperPattern.NONE ||
+            activeTheme.id != ChatThemeCatalog.DEFAULT_PRESET_ID
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            ChatThemeBackdrop(
+                theme = activeTheme,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding),
-                contentAlignment = Alignment.Center
-            ) {
-                EmptyStateView(
-                    icon = Icons.Default.People,
-                    title = "Start the Conversation",
-                    message = "Connected to $title in real time via Cloud Firestore. Send a message to begin.",
-                    actionLabel = "Say Hello 👋",
-                    onAction = {
-                        onSendMessage("Hello! Connecting from SAT Limited.", "text", null)
+                    .testTag("chat_theme_backdrop")
+            )
+
+            if (messages.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = if (hasCustomBackdrop) {
+                            MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
+                        } else {
+                            Color.Transparent
+                        },
+                        modifier = Modifier.padding(horizontal = 20.dp)
+                    ) {
+                        EmptyStateView(
+                            icon = Icons.Default.People,
+                            title = "Start the Conversation",
+                            message = "Connected to $title in real time via Cloud Firestore. Send a message to begin.",
+                            actionLabel = "Say Hello 👋",
+                            onAction = {
+                                onSendMessage("Hello! Connecting from SAT Limited.", "text", null)
+                            }
+                        )
                     }
-                )
-            }
-        } else if (isMessageSearchActive && trimmedSearchQuery.isNotBlank() && filteredMessages.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .testTag("chat_search_empty_state"),
-                contentAlignment = Alignment.Center
-            ) {
-                EmptyStateView(
-                    icon = Icons.Default.Search,
-                    title = stringResource(R.string.chat_search_no_results),
-                    message = "No messages matching \"$trimmedSearchQuery\" were found in this chat.",
-                    actionLabel = "Clear Search",
-                    onAction = { messageSearchQuery = "" }
-                )
-            }
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-            ) {
-                LazyColumn(
-                    state = listState,
+                }
+            } else if (isMessageSearchActive && trimmedSearchQuery.isNotBlank() && filteredMessages.isEmpty()) {
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 12.dp)
+                        .testTag("chat_search_empty_state"),
+                    contentAlignment = Alignment.Center
                 ) {
-                    item {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        RealtimeSecurityBadge()
-                        Spacer(modifier = Modifier.height(14.dp))
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = if (hasCustomBackdrop) {
+                            MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
+                        } else {
+                            Color.Transparent
+                        },
+                        modifier = Modifier.padding(horizontal = 20.dp)
+                    ) {
+                        EmptyStateView(
+                            icon = Icons.Default.Search,
+                            title = stringResource(R.string.chat_search_no_results),
+                            message = "No messages matching \"$trimmedSearchQuery\" were found in this chat.",
+                            actionLabel = "Clear Search",
+                            onAction = { messageSearchQuery = "" }
+                        )
                     }
+                }
+            } else {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 12.dp)
+                    ) {
+                        item {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            RealtimeSecurityBadge(elevatedOverWallpaper = hasCustomBackdrop)
+                            Spacer(modifier = Modifier.height(14.dp))
+                        }
 
-                    items(filteredMessages, key = { it.id }) { message ->
-                        val isOutgoingMsg = message.senderId == currentUserId
-                        val shouldAnimateEntrance = remember(message.id) {
-                            !initialMessageIds.contains(message.id)
+                        items(filteredMessages, key = { it.id }) { message ->
+                            val isOutgoingMsg = message.senderId == currentUserId
+                            val shouldAnimateEntrance = remember(message.id) {
+                                !initialMessageIds.contains(message.id)
+                            }
+                            val entranceProgress = remember(message.id) {
+                                Animatable(if (shouldAnimateEntrance) 0f else 1f)
+                            }
+                            LaunchedEffect(message.id, messageAnimationStyle) {
+                                if (shouldAnimateEntrance && entranceProgress.value < 1f) {
+                                    when (messageAnimationStyle) {
+                                        ChatMessageAnimationStyle.SPRING_POP -> {
+                                            entranceProgress.animateTo(
+                                                targetValue = 1f,
+                                                animationSpec = spring(
+                                                    dampingRatio = Spring.DampingRatioLowBouncy,
+                                                    stiffness = Spring.StiffnessMediumLow
+                                                )
+                                            )
+                                        }
+                                        ChatMessageAnimationStyle.SLIDE_GLIDE -> {
+                                            entranceProgress.animateTo(
+                                                targetValue = 1f,
+                                                animationSpec = tween(durationMillis = 250)
+                                            )
+                                        }
+                                        ChatMessageAnimationStyle.FADE_MINIMAL -> {
+                                            entranceProgress.animateTo(
+                                                targetValue = 1f,
+                                                animationSpec = tween(durationMillis = 190)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Column(
+                                modifier = Modifier
+                                    .animateItem()
+                                    .graphicsLayer {
+                                        val p = entranceProgress.value
+                                        val slideSign = if (isOutgoingMsg) 1f else -1f
+                                        alpha = p.coerceIn(0f, 1f)
+                                        when (messageAnimationStyle) {
+                                            ChatMessageAnimationStyle.SPRING_POP -> {
+                                                translationX = slideSign * (1f - p) * 44f
+                                                translationY = (1f - p) * 18f
+                                                val s = 0.90f + (0.10f * p)
+                                                scaleX = s
+                                                scaleY = s
+                                            }
+                                            ChatMessageAnimationStyle.SLIDE_GLIDE -> {
+                                                translationX = slideSign * (1f - p) * 56f
+                                                val s = 0.97f + (0.03f * p)
+                                                scaleX = s
+                                                scaleY = s
+                                            }
+                                            ChatMessageAnimationStyle.FADE_MINIMAL -> {
+                                                translationY = (1f - p) * 10f
+                                            }
+                                        }
+                                    }
+                            ) {
+                                MessageBubble(
+                                    message = message,
+                                    currentUserId = currentUserId,
+                                    registeredUsers = registeredUsers,
+                                    isOutgoing = isOutgoingMsg,
+                                    isGroup = isGroup,
+                                    onReply = { onSetReplyingTo(message) },
+                                    onCopy = {
+                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        clipboard.setPrimaryClip(ClipData.newPlainText("Message", message.text))
+                                        Toast.makeText(context, "Message copied to clipboard", Toast.LENGTH_SHORT).show()
+                                    },
+                                    onDelete = { onDeleteMessage(message) },
+                                    onReport = {
+                                        onReportUser(message.senderId, message.senderName)
+                                    },
+                                    onReact = { emoji -> onReactToMessage(message.id, emoji) },
+                                    onImageClick = { fullScreenImageUri = it },
+                                    onVideoClick = { fullScreenVideoUri = it },
+                                    audioPlaybackState = audioPlaybackState,
+                                    onToggleAudioPlay = { msg ->
+                                        msg.attachmentUrl?.let { url ->
+                                            voicePlayer.togglePlayPause(
+                                                messageId = msg.id,
+                                                attachmentUrl = url,
+                                                fallbackDurationSec = msg.durationSeconds,
+                                                scope = coroutineScope
+                                            )
+                                        }
+                                    },
+                                    onSeekAudio = { msg, posMs ->
+                                        voicePlayer.seekTo(msg.id, posMs)
+                                    },
+                                    highlightQuery = if (isMessageSearchActive) trimmedSearchQuery else "",
+                                    isSearchHighlighted = (message.id == activeMatchedMessageId),
+                                    outgoingBubbleColor = activeTheme.outgoingBubbleColor,
+                                    outgoingTextColor = activeTheme.outgoingTextColor,
+                                    incomingBubbleColor = activeTheme.incomingBubbleColor,
+                                    incomingTextColor = activeTheme.incomingTextColor
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                            }
                         }
-                        val entranceProgress = remember(message.id) {
-                            Animatable(if (shouldAnimateEntrance) 0f else 1f)
-                        }
-                        LaunchedEffect(message.id) {
-                            if (shouldAnimateEntrance && entranceProgress.value < 1f) {
-                                entranceProgress.animateTo(
-                                    targetValue = 1f,
-                                    animationSpec = spring(
-                                        dampingRatio = Spring.DampingRatioLowBouncy,
-                                        stiffness = Spring.StiffnessMediumLow
-                                    )
+
+                        if (isSomeoneTyping) {
+                            item(key = "typing_bubble") {
+                                TypingIndicatorBubble(
+                                    typingUserNames = typingUsers,
+                                    bubbleColor = activeTheme.incomingBubbleColor,
+                                    textColor = activeTheme.incomingTextColor,
+                                    modifier = Modifier
+                                        .animateItem()
+                                        .padding(bottom = 6.dp)
                                 )
                             }
                         }
 
-                        Column(
-                            modifier = Modifier
-                                .animateItem()
-                                .graphicsLayer {
-                                    val p = entranceProgress.value
-                                    alpha = p.coerceIn(0f, 1f)
-                                    val slideSign = if (isOutgoingMsg) 1f else -1f
-                                    translationX = slideSign * (1f - p) * 36f
-                                    val s = 0.94f + (0.06f * p)
-                                    scaleX = s
-                                    scaleY = s
-                                }
-                        ) {
-                            MessageBubble(
-                                message = message,
-                                currentUserId = currentUserId,
-                                registeredUsers = registeredUsers,
-                                isOutgoing = isOutgoingMsg,
-                                isGroup = isGroup,
-                                onReply = { onSetReplyingTo(message) },
-                                onCopy = {
-                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    clipboard.setPrimaryClip(ClipData.newPlainText("Message", message.text))
-                                    Toast.makeText(context, "Message copied to clipboard", Toast.LENGTH_SHORT).show()
-                                },
-                                onDelete = { onDeleteMessage(message) },
-                                onReport = {
-                                    onReportUser(message.senderId, message.senderName)
-                                },
-                                onReact = { emoji -> onReactToMessage(message.id, emoji) },
-                                onImageClick = { fullScreenImageUri = it },
-                                onVideoClick = { fullScreenVideoUri = it },
-                                audioPlaybackState = audioPlaybackState,
-                                onToggleAudioPlay = { msg ->
-                                    msg.attachmentUrl?.let { url ->
-                                        voicePlayer.togglePlayPause(
-                                            messageId = msg.id,
-                                            attachmentUrl = url,
-                                            fallbackDurationSec = msg.durationSeconds,
-                                            scope = coroutineScope
-                                        )
-                                    }
-                                },
-                                onSeekAudio = { msg, posMs ->
-                                    voicePlayer.seekTo(msg.id, posMs)
-                                },
-                                highlightQuery = if (isMessageSearchActive) trimmedSearchQuery else "",
-                                isSearchHighlighted = (message.id == activeMatchedMessageId)
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
+                        item {
+                            Spacer(modifier = Modifier.height(8.dp))
                         }
                     }
 
-                    if (isSomeoneTyping) {
-                        item(key = "typing_bubble") {
-                            TypingIndicatorBubble(
-                                typingUserNames = typingUsers,
-                                modifier = Modifier
-                                    .animateItem()
-                                    .padding(bottom = 6.dp)
-                            )
-                        }
-                    }
-
-                    item {
-                        Spacer(modifier = Modifier.height(8.dp))
-                    }
-                }
-
-                AnimatedVisibility(
-                    visible = showScrollToBottom,
-                    enter = fadeIn() + scaleIn(initialScale = 0.8f),
-                    exit = fadeOut() + scaleOut(targetScale = 0.8f),
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 16.dp, bottom = 14.dp)
-                ) {
-                    SmallFloatingActionButton(
-                        onClick = {
-                            coroutineScope.launch {
-                                val target = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
-                                listState.animateScrollToItem(target)
-                            }
-                        },
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        contentColor = SatElectricBlue,
-                        shape = CircleShape,
-                        modifier = Modifier.testTag("scroll_to_bottom_button")
+                    AnimatedVisibility(
+                        visible = showScrollToBottom,
+                        enter = fadeIn() + scaleIn(initialScale = 0.8f),
+                        exit = fadeOut() + scaleOut(targetScale = 0.8f),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 16.dp, bottom = 14.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.KeyboardArrowDown,
-                            contentDescription = "Scroll to latest message"
-                        )
+                        SmallFloatingActionButton(
+                            onClick = {
+                                coroutineScope.launch {
+                                    val target = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
+                                    listState.animateScrollToItem(target)
+                                }
+                            },
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            contentColor = SatElectricBlue,
+                            shape = CircleShape,
+                            modifier = Modifier.testTag("scroll_to_bottom_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.KeyboardArrowDown,
+                                contentDescription = "Scroll to latest message"
+                            )
+                        }
                     }
                 }
             }
@@ -2029,9 +2174,13 @@ private fun RegisteredColleaguesBar(
 
 
 @Composable
-private fun RealtimeSecurityBadge() {
+private fun RealtimeSecurityBadge(elevatedOverWallpaper: Boolean = false) {
     Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        color = if (elevatedOverWallpaper) {
+            MaterialTheme.colorScheme.surface.copy(alpha = 0.86f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+        },
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -2063,10 +2212,13 @@ private fun formatMessageTime(date: Date?): String {
 @Composable
 fun TypingIndicatorBubble(
     typingUserNames: List<String>,
+    bubbleColor: Color? = null,
+    textColor: Color? = null,
     modifier: Modifier = Modifier
 ) {
     val isDark = MaterialTheme.colorScheme.background.value == 0xFF070F1EUL
-    val bubbleColor = if (isDark) SatIncomingBubbleDark else SatIncomingBubbleLight
+    val resolvedBubbleColor = bubbleColor ?: if (isDark) SatIncomingBubbleDark else SatIncomingBubbleLight
+    val resolvedTextColor = textColor?.copy(alpha = 0.78f) ?: MaterialTheme.colorScheme.onSurfaceVariant
 
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -2074,7 +2226,7 @@ fun TypingIndicatorBubble(
     ) {
         Card(
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = bubbleColor),
+            colors = CardDefaults.cardColors(containerColor = resolvedBubbleColor),
             modifier = Modifier.testTag("typing_indicator_bubble")
         ) {
             Row(
@@ -2085,7 +2237,7 @@ fun TypingIndicatorBubble(
                     text = typingUserNames.firstOrNull()?.let { "$it is typing" } ?: "Typing",
                     style = MaterialTheme.typography.labelMedium,
                     fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = resolvedTextColor
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 TypingDotsAnimation()

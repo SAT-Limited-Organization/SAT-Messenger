@@ -153,6 +153,7 @@ class ChatRepository(private val db: FirebaseFirestore) {
     ): Result<String> {
         val uid = requireUserId()
         val path = "chats"
+        val isSelfChat = targetUserId == uid
         return try {
             val existing = db.collection(path)
                 .whereArrayContains("memberIds", uid)
@@ -162,20 +163,32 @@ class ChatRepository(private val db: FirebaseFirestore) {
             val found = existing.documents.firstOrNull { doc ->
                 val type = doc.getString("type") ?: "direct"
                 val members = (doc.get("memberIds") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
-                type == "direct" && members.contains(targetUserId)
+                if (type != "direct") {
+                    false
+                } else if (isSelfChat) {
+                    members.isNotEmpty() && members.all { it == uid }
+                } else {
+                    members.contains(targetUserId) && members.any { it != uid }
+                }
             }
 
             if (found != null && found.id.isNotBlank()) {
                 Result.success(found.id)
             } else {
                 val chatId = UUID.randomUUID().toString()
+                val memberList = if (isSelfChat) listOf(uid) else listOf(uid, targetUserId)
+                val participantNamesMap = if (isSelfChat) {
+                    mapOf(uid to currentUserName)
+                } else {
+                    mapOf(uid to currentUserName, targetUserId to targetUserName)
+                }
                 val payload = mutableMapOf<String, Any>(
                     "id" to chatId,
                     "type" to "direct",
-                    "memberIds" to listOf(uid, targetUserId),
+                    "memberIds" to memberList,
                     "adminIds" to listOf(uid),
-                    "participantNames" to mapOf(uid to currentUserName, targetUserId to targetUserName),
-                    "lastMessageText" to "Conversation started",
+                    "participantNames" to participantNamesMap,
+                    "lastMessageText" to if (isSelfChat) "Message yourself" else "Conversation started",
                     "lastSenderId" to uid,
                     "lastSenderName" to currentUserName,
                     "isTyping" to emptyMap<String, Boolean>(),
@@ -183,6 +196,9 @@ class ChatRepository(private val db: FirebaseFirestore) {
                     "updatedAt" to FieldValue.serverTimestamp(),
                     "lastTimestamp" to FieldValue.serverTimestamp()
                 )
+                if (isSelfChat) {
+                    payload["name"] = "$currentUserName (You)".take(100)
+                }
                 db.collection(path).document(chatId).set(payload).await()
                 Result.success(chatId)
             }
@@ -602,6 +618,71 @@ class ChatRepository(private val db: FirebaseFirestore) {
                 )
             ).await()
             Result.success(Unit)
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateGroupSettings(
+        chatId: String,
+        name: String,
+        description: String?
+    ): Result<Unit> {
+        val uid = requireUserId()
+        val cleanName = name.trim().take(100)
+        if (cleanName.isBlank()) {
+            return Result.failure(IllegalArgumentException("Group room name cannot be empty."))
+        }
+        val cleanDesc = description?.trim()?.takeIf { it.isNotBlank() }?.take(500)
+        val collection = resolveChatCollection(chatId)
+        val path = "$collection/$chatId"
+        return try {
+            val docRef = db.collection(collection).document(chatId)
+            val snapshot = docRef.get().await()
+            if (!snapshot.exists()) {
+                return Result.failure(IllegalArgumentException("Group room not found."))
+            }
+            if (collection == "chats" && snapshot.getString("type") != "group") {
+                return Result.failure(IllegalStateException("Settings can only be edited for group rooms."))
+            }
+            val memberIds = (snapshot.get("memberIds") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+            val adminIds = (snapshot.get("adminIds") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+            val createdBy = snapshot.getString("createdBy").orEmpty()
+            val callerAllowed = if (adminIds.isNotEmpty() || createdBy.isNotBlank()) {
+                uid == createdBy || adminIds.contains(uid)
+            } else {
+                memberIds.contains(uid)
+            }
+            if (!callerAllowed) {
+                return Result.failure(IllegalStateException("Only group admins can update group settings."))
+            }
+
+            docRef.update(
+                mapOf(
+                    "name" to cleanName,
+                    "description" to (cleanDesc ?: FieldValue.delete()),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            val inviteCode = snapshot.getString("inviteCode")
+            if (!inviteCode.isNullOrBlank()) {
+                runCatching {
+                    val inviteUpdates = mutableMapOf<String, Any>(
+                        "targetName" to cleanName.take(120)
+                    )
+                    if (cleanDesc != null) {
+                        inviteUpdates["targetDescription"] = cleanDesc
+                    } else {
+                        inviteUpdates["targetDescription"] = FieldValue.delete()
+                    }
+                    db.collection("invites").document(inviteCode).update(inviteUpdates).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)

@@ -1471,3 +1471,90 @@ test("Group & Community calls: start, multi-member join, local decline, leave wi
   );
 });
 
+test("Self-chat & Admin-only Group/Community Settings Editing", async () => {
+  const pastDate = new Date(Date.now() - 1000);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  // Alice creates a single-member "Message yourself" direct chat
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(`self_${ALICE_UID}`).set({
+      id: `self_${ALICE_UID}`,
+      type: "direct",
+      name: "Alice (You)",
+      memberIds: [ALICE_UID],
+      lastMessageText: "Message yourself",
+      createdBy: ALICE_UID,
+      createdAt: pastDate,
+      updatedAt: pastDate,
+      lastTimestamp: pastDate,
+    })
+  );
+
+  // Non-owner Bob cannot read Alice's self-chat
+  await assertFails(bobDb.collection("chats").doc(`self_${ALICE_UID}`).get());
+
+  // Seed Group Room and Community where Alice is admin and Bob is a regular member
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await db.collection("chatRooms").doc("room_settings_1").set({
+      id: "room_settings_1",
+      name: "Alpha Ops",
+      description: "Initial charter",
+      memberIds: [ALICE_UID, BOB_UID],
+      adminIds: [ALICE_UID],
+      createdBy: ALICE_UID,
+      createdAt: pastDate,
+      updatedAt: pastDate,
+      lastTimestamp: pastDate,
+    });
+    await db.collection("communities").doc("comm_settings_1").set({
+      id: "comm_settings_1",
+      name: "SAT Orbital",
+      description: "Org hub",
+      creatorId: ALICE_UID,
+      adminIds: [ALICE_UID],
+      memberIds: [ALICE_UID, BOB_UID],
+      subgroupChatIds: [],
+      createdAt: pastDate,
+      updatedAt: pastDate,
+    });
+  });
+
+  // Regular member Bob cannot edit group room settings (name / description)
+  await assertFails(
+    bobDb.collection("chatRooms").doc("room_settings_1").update({
+      name: "Hijacked Group",
+      description: "Unauthorized edit",
+      updatedAt: new Date(),
+    })
+  );
+
+  // Admin Alice CAN edit group room settings
+  await assertSucceeds(
+    aliceDb.collection("chatRooms").doc("room_settings_1").update({
+      name: "Alpha Flight Ops",
+      description: "Updated mission charter",
+      updatedAt: new Date(),
+    })
+  );
+
+  // Regular member Bob cannot edit community settings (name / description)
+  await assertFails(
+    bobDb.collection("communities").doc("comm_settings_1").update({
+      name: "Hijacked Community",
+      description: "Unauthorized description",
+      updatedAt: new Date(),
+    })
+  );
+
+  // Admin Alice CAN edit community settings
+  await assertSucceeds(
+    aliceDb.collection("communities").doc("comm_settings_1").update({
+      name: "SAT Orbital Division",
+      description: "Official aerospace mission community",
+      updatedAt: new Date(),
+    })
+  );
+});
+

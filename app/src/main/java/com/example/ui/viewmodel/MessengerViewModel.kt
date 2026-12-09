@@ -43,6 +43,7 @@ import com.example.data.repository.SatAiMessage
 import com.example.data.repository.SatAiMode
 import com.example.data.repository.SatAiRepository
 import com.example.data.repository.SatAiUiState
+import android.graphics.BitmapFactory
 import com.example.data.repository.SocialFeaturesRepository
 import com.example.data.repository.ThemePreferencesRepository
 import com.example.data.repository.UserRepository
@@ -51,10 +52,16 @@ import com.example.data.service.FindFriendsDirectoryState
 import com.example.notifications.AppNotificationManager
 import com.example.notifications.BackgroundNotificationScheduler
 import com.example.notifications.NotificationSyncPrefs
+import com.example.notifications.SatBackgroundSyncService
+import com.example.ui.theme.ChatMessageAnimationStyle
+import com.example.ui.theme.ChatThemeCatalog
+import com.example.ui.theme.ChatThemeConfig
 import com.example.ui.theme.ThemeMode
 import com.example.util.MediaAttachmentHelper
 import com.example.util.SecondaryUsernameAvailability
 import com.example.util.UsernamePolicy
+import java.io.File
+import java.io.FileOutputStream
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
@@ -84,7 +91,23 @@ enum class ScreenState {
     PROFILE,
     MANUAL,
     SAT_AI,
-    FIND_FRIENDS
+    FIND_FRIENDS,
+    CHAT_THEME,
+    VIDEO_TUTORIALS
+}
+
+sealed interface AiChatThemeGenState {
+    data object Idle : AiChatThemeGenState
+    data object GeneratingPalette : AiChatThemeGenState
+    data class GeneratingWallpaper(
+        val partialConfig: ChatThemeConfig,
+        val summary: String
+    ) : AiChatThemeGenState
+    data class Preview(
+        val config: ChatThemeConfig,
+        val summary: String
+    ) : AiChatThemeGenState
+    data class Error(val message: String) : AiChatThemeGenState
 }
 
 class MessengerViewModel(
@@ -115,6 +138,39 @@ class MessengerViewModel(
             started = SharingStarted.Eagerly,
             initialValue = ThemeMode.SYSTEM
         )
+
+    val defaultChatTheme: StateFlow<ChatThemeConfig> = themePreferencesRepository.defaultChatThemeFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = ChatThemeConfig()
+        )
+
+    val perChatThemes: StateFlow<Map<String, ChatThemeConfig>> = themePreferencesRepository.perChatThemesFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = emptyMap()
+        )
+
+    val chatMessageAnimationStyle: StateFlow<ChatMessageAnimationStyle> =
+        themePreferencesRepository.chatMessageAnimationStyleFlow
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.Eagerly,
+                initialValue = ChatMessageAnimationStyle.SPRING_POP
+            )
+
+    private val _chatThemeTargetChatId = MutableStateFlow<String?>(null)
+    val chatThemeTargetChatId: StateFlow<String?> = _chatThemeTargetChatId.asStateFlow()
+
+    private val _chatThemeReturnScreen = MutableStateFlow(ScreenState.CHATS)
+    private val _videoTutorialsReturnScreen = MutableStateFlow(ScreenState.CHATS)
+
+    private val _aiChatThemeState = MutableStateFlow<AiChatThemeGenState>(AiChatThemeGenState.Idle)
+    val aiChatThemeState: StateFlow<AiChatThemeGenState> = _aiChatThemeState.asStateFlow()
+
+    private var aiThemeJob: Job? = null
 
     private val _currentScreen = MutableStateFlow(ScreenState.CHATS)
     val currentScreen: StateFlow<ScreenState> = _currentScreen.asStateFlow()
@@ -238,6 +294,13 @@ class MessengerViewModel(
     )
     val systemNotificationsEnabled: StateFlow<Boolean> = _systemNotificationsEnabled.asStateFlow()
 
+    private val _backgroundRunningEnabled = MutableStateFlow(
+        NotificationSyncPrefs.isBackgroundRunningEnabled(appContext)
+    )
+    val backgroundRunningEnabled: StateFlow<Boolean> = _backgroundRunningEnabled.asStateFlow()
+
+    val isBackgroundServiceActive: StateFlow<Boolean> = SatBackgroundSyncService.isRunning
+
     private val _fcmRegistrationToken = MutableStateFlow(
         NotificationSyncPrefs.getSavedFcmToken(appContext)
     )
@@ -357,6 +420,9 @@ class MessengerViewModel(
         NotificationSyncPrefs.setLastSignedInUserId(appContext, uid)
         if (_systemNotificationsEnabled.value) {
             BackgroundNotificationScheduler.schedulePeriodicSync(appContext)
+        }
+        if (_backgroundRunningEnabled.value) {
+            SatBackgroundSyncService.startIfAllowed(appContext)
         }
         syncFcmTokenRegistration(uid)
         val resolvedEmail = user.email?.takeIf { it.isNotBlank() }
@@ -713,6 +779,8 @@ class MessengerViewModel(
         contactDiscoveryService.stopObservingContacts()
         contactDiscoveryService.clear()
         BackgroundNotificationScheduler.cancelAll(appContext)
+        SatBackgroundSyncService.stop(appContext)
+        NotificationSyncPrefs.setAppInForeground(false)
         NotificationSyncPrefs.clearLastSignedInUserId(appContext)
         currentObservedUserId?.let { NotificationSyncPrefs.clearUser(appContext, it) }
         currentObservedUserId = null
@@ -832,6 +900,7 @@ class MessengerViewModel(
 
     fun openDirectChatWithUser(targetUser: UserProfile) {
         val current = _userProfile.value ?: return
+        val isSelf = targetUser.userId == current.userId
         val targetName = targetUser.displayName.takeIf { it.isNotBlank() }
             ?: targetUser.email.substringBefore("@").takeIf { it.isNotBlank() }
             ?: "User"
@@ -849,9 +918,13 @@ class MessengerViewModel(
                 val chat = Chat(
                     id = chatId,
                     type = "direct",
-                    memberIds = listOf(current.userId, targetUser.userId),
-                    name = targetName,
-                    participantNames = mapOf(current.userId to currentName, targetUser.userId to targetName)
+                    memberIds = if (isSelf) listOf(current.userId) else listOf(current.userId, targetUser.userId),
+                    name = if (isSelf) "$currentName (You)" else targetName,
+                    participantNames = if (isSelf) {
+                        mapOf(current.userId to currentName)
+                    } else {
+                        mapOf(current.userId to currentName, targetUser.userId to targetName)
+                    }
                 )
                 openChat(chat)
                 closeNewChatDialog()
@@ -859,6 +932,11 @@ class MessengerViewModel(
                 _toastMessage.value = "Failed to start conversation: ${it.localizedMessage}"
             }
         }
+    }
+
+    fun openSelfChat() {
+        val current = _userProfile.value ?: return
+        openDirectChatWithUser(current)
     }
 
     private fun resolveCurrentUserIdentity(): Triple<String, String, String?>? {
@@ -950,6 +1028,26 @@ class MessengerViewModel(
                 _toastMessage.value = if (cleanIcon != null) "Group icon updated." else "Group icon removed."
             }.onFailure { err ->
                 _toastMessage.value = err.localizedMessage ?: "Failed to update group icon."
+            }
+        }
+    }
+
+    fun updateGroupSettings(chatId: String, name: String, description: String?) {
+        val cleanName = name.trim().take(100)
+        if (cleanName.isBlank()) {
+            _toastMessage.value = "Group room name cannot be empty."
+            return
+        }
+        val cleanDesc = description?.trim()?.takeIf { it.isNotBlank() }?.take(500)
+        viewModelScope.launch {
+            val result = chatRepository.updateGroupSettings(chatId, cleanName, cleanDesc)
+            result.onSuccess {
+                if (_activeChat.value?.id == chatId) {
+                    _activeChat.update { it?.copy(name = cleanName, description = cleanDesc) }
+                }
+                _toastMessage.value = "Group settings updated."
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Failed to update group settings."
             }
         }
     }
@@ -1141,6 +1239,7 @@ class MessengerViewModel(
 
     fun setAppInForeground(inForeground: Boolean) {
         _isAppInForeground.value = inForeground
+        NotificationSyncPrefs.setAppInForeground(inForeground)
         if (authState.value is AuthUiState.Authenticated) {
             viewModelScope.launch {
                 userRepository.updatePresence(inForeground)
@@ -1150,9 +1249,17 @@ class MessengerViewModel(
                 if (_systemNotificationsEnabled.value) {
                     BackgroundNotificationScheduler.schedulePeriodicSync(appContext)
                 }
-            } else if (_systemNotificationsEnabled.value) {
-                BackgroundNotificationScheduler.schedulePeriodicSync(appContext)
-                BackgroundNotificationScheduler.scheduleBackgroundFollowUp(appContext, delaySeconds = 15L)
+                if (_backgroundRunningEnabled.value) {
+                    SatBackgroundSyncService.startIfAllowed(appContext)
+                }
+            } else {
+                if (_systemNotificationsEnabled.value) {
+                    BackgroundNotificationScheduler.schedulePeriodicSync(appContext)
+                    BackgroundNotificationScheduler.scheduleBackgroundFollowUp(appContext, delaySeconds = 15L)
+                }
+                if (_backgroundRunningEnabled.value) {
+                    SatBackgroundSyncService.startIfAllowed(appContext)
+                }
             }
         }
     }
@@ -1243,6 +1350,27 @@ class MessengerViewModel(
         } else {
             "System notifications muted."
         }
+    }
+
+    fun setBackgroundRunningEnabled(enabled: Boolean) {
+        _backgroundRunningEnabled.value = enabled
+        NotificationSyncPrefs.setBackgroundRunningEnabled(appContext, enabled)
+        if (enabled) {
+            if (_systemNotificationsEnabled.value) {
+                BackgroundNotificationScheduler.schedulePeriodicSync(appContext)
+            }
+            if (authState.value is AuthUiState.Authenticated) {
+                SatBackgroundSyncService.startIfAllowed(appContext)
+            }
+            _toastMessage.value = "Background running enabled."
+        } else {
+            SatBackgroundSyncService.stop(appContext)
+            _toastMessage.value = "Background running paused."
+        }
+    }
+
+    fun syncBackgroundRunningState() {
+        _backgroundRunningEnabled.value = NotificationSyncPrefs.isBackgroundRunningEnabled(appContext)
     }
 
     fun refreshFcmToken() {
@@ -2231,6 +2359,23 @@ class MessengerViewModel(
         }
     }
 
+    fun updateCommunitySettings(communityId: String, name: String, description: String?) {
+        val cleanName = name.trim().take(100)
+        if (cleanName.isBlank()) {
+            _toastMessage.value = "Community name cannot be empty."
+            return
+        }
+        val cleanDesc = description?.trim()?.takeIf { it.isNotBlank() }?.take(500)
+        viewModelScope.launch {
+            val result = socialRepository.updateCommunitySettings(communityId, cleanName, cleanDesc)
+            result.onSuccess {
+                _toastMessage.value = "Community settings updated."
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Failed to update community settings."
+            }
+        }
+    }
+
     fun joinCommunity(communityId: String) {
         viewModelScope.launch {
             val result = socialRepository.joinCommunity(communityId)
@@ -2271,6 +2416,18 @@ class MessengerViewModel(
         viewModelScope.launch {
             val result = chatRepository.setGroupAdminRole(chatId, targetUserId, makeAdmin)
             result.onSuccess {
+                if (_activeChat.value?.id == chatId) {
+                    _activeChat.update { current ->
+                        current?.let { chat ->
+                            val updatedAdmins = if (makeAdmin) {
+                                (chat.adminIds + targetUserId + chat.createdBy).filter { it.isNotBlank() }.distinct()
+                            } else {
+                                chat.adminIds.filterNot { it == targetUserId }
+                            }
+                            chat.copy(adminIds = updatedAdmins)
+                        }
+                    }
+                }
                 _toastMessage.value = if (makeAdmin) {
                     "Member promoted to Group Admin."
                 } else {
@@ -2465,6 +2622,202 @@ class MessengerViewModel(
         viewModelScope.launch {
             themePreferencesRepository.setThemeMode(mode)
         }
+    }
+
+    fun openChatThemeEditor(chatId: String?, returnScreen: ScreenState = _currentScreen.value) {
+        _chatThemeTargetChatId.value = chatId
+        _chatThemeReturnScreen.value = if (returnScreen == ScreenState.CHAT_THEME) {
+            if (chatId != null && _activeChat.value != null) ScreenState.CONVERSATION else ScreenState.CHATS
+        } else {
+            returnScreen
+        }
+        _aiChatThemeState.value = AiChatThemeGenState.Idle
+        _currentScreen.value = ScreenState.CHAT_THEME
+    }
+
+    fun closeChatThemeEditor() {
+        aiThemeJob?.cancel()
+        _aiChatThemeState.value = AiChatThemeGenState.Idle
+        val returnTarget = _chatThemeReturnScreen.value
+        _currentScreen.value = if (returnTarget == ScreenState.CONVERSATION && _activeChat.value == null) {
+            ScreenState.CHATS
+        } else {
+            returnTarget
+        }
+    }
+
+    fun openVideoTutorials(returnScreen: ScreenState = _currentScreen.value) {
+        _videoTutorialsReturnScreen.value = if (returnScreen == ScreenState.VIDEO_TUTORIALS) {
+            ScreenState.CHATS
+        } else {
+            returnScreen
+        }
+        _currentScreen.value = ScreenState.VIDEO_TUTORIALS
+    }
+
+    fun closeVideoTutorials() {
+        val returnTarget = _videoTutorialsReturnScreen.value
+        _currentScreen.value = if (returnTarget == ScreenState.CONVERSATION && _activeChat.value == null) {
+            ScreenState.CHATS
+        } else {
+            returnTarget
+        }
+    }
+
+    fun setChatTheme(chatId: String?, config: ChatThemeConfig) {
+        viewModelScope.launch {
+            if (chatId.isNullOrBlank()) {
+                themePreferencesRepository.setDefaultChatTheme(config)
+            } else {
+                themePreferencesRepository.setChatThemeForChat(chatId, config)
+            }
+        }
+    }
+
+    fun applyChatThemeToAllChats(config: ChatThemeConfig) {
+        viewModelScope.launch {
+            themePreferencesRepository.applyChatThemeToAllChats(config)
+            _toastMessage.value = "Applied chat theme to all chats."
+        }
+    }
+
+    fun resetChatTheme(chatId: String?) {
+        viewModelScope.launch {
+            if (chatId.isNullOrBlank()) {
+                themePreferencesRepository.setDefaultChatTheme(ChatThemeConfig())
+            } else {
+                themePreferencesRepository.clearChatThemeForChat(chatId)
+            }
+            _toastMessage.value = "Chat theme reset to default."
+        }
+    }
+
+    fun setChatMessageAnimationStyle(style: ChatMessageAnimationStyle) {
+        viewModelScope.launch {
+            themePreferencesRepository.setChatMessageAnimationStyle(style)
+        }
+    }
+
+    fun importCustomWallpaperUri(uri: Uri, onSaved: (String) -> Unit) {
+        viewModelScope.launch {
+            val savedPath = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = File(appContext.filesDir, "chat_wallpapers").apply { mkdirs() }
+                    val outFile = File(dir, "wp_${UUID.randomUUID()}.jpg")
+                    appContext.contentResolver.openInputStream(uri)?.use { stream ->
+                        val decoded = BitmapFactory.decodeStream(stream) ?: return@runCatching null
+                        val maxDim = 1280
+                        val scale = minOf(
+                            1f,
+                            maxDim.toFloat() / maxOf(decoded.width, decoded.height).coerceAtLeast(1)
+                        )
+                        val scaled = if (scale < 0.99f) {
+                            Bitmap.createScaledBitmap(
+                                decoded,
+                                (decoded.width * scale).toInt().coerceAtLeast(1),
+                                (decoded.height * scale).toInt().coerceAtLeast(1),
+                                true
+                            )
+                        } else {
+                            decoded
+                        }
+                        FileOutputStream(outFile).use { fos ->
+                            scaled.compress(Bitmap.CompressFormat.JPEG, 86, fos)
+                        }
+                        if (scaled !== decoded) scaled.recycle()
+                        decoded.recycle()
+                        "file://${outFile.absolutePath}"
+                    }
+                }.getOrNull()
+            }
+            if (!savedPath.isNullOrBlank()) {
+                onSaved(savedPath)
+            } else {
+                _toastMessage.value = "Unable to load selected wallpaper image."
+            }
+        }
+    }
+
+    fun generateAiChatTheme(prompt: String, includeWallpaperImage: Boolean) {
+        val cleanPrompt = prompt.trim()
+        if (cleanPrompt.isBlank()) {
+            _aiChatThemeState.value = AiChatThemeGenState.Error("Describe the vibe, colors, or scenery for your AI theme.")
+            return
+        }
+        aiThemeJob?.cancel()
+        aiThemeJob = viewModelScope.launch {
+            _aiChatThemeState.value = AiChatThemeGenState.GeneratingPalette
+            val paletteResult = satAiRepository.generateChatThemePalette(cleanPrompt)
+            val palette = paletteResult.getOrElse { err ->
+                _aiChatThemeState.value = AiChatThemeGenState.Error(
+                    err.localizedMessage?.takeIf { it.isNotBlank() }
+                        ?: "AI theme generation failed. Please retry."
+                )
+                return@launch
+            }
+
+            val paletteConfig = ChatThemeConfig(
+                presetId = ChatThemeCatalog.AI_CUSTOM_PRESET_ID,
+                customOutgoingHex = palette.outgoingBubbleHex,
+                customIncomingHex = palette.incomingBubbleHex,
+                aiThemeName = palette.name,
+                aiBackgroundStartHex = palette.backgroundStartHex,
+                aiBackgroundEndHex = palette.backgroundEndHex,
+                aiPattern = palette.pattern,
+                wallpaperDimAlpha = 0.14f
+            )
+
+            if (!includeWallpaperImage) {
+                _aiChatThemeState.value = AiChatThemeGenState.Preview(
+                    config = paletteConfig,
+                    summary = palette.summary
+                )
+                return@launch
+            }
+
+            _aiChatThemeState.value = AiChatThemeGenState.GeneratingWallpaper(
+                partialConfig = paletteConfig,
+                summary = palette.summary
+            )
+            val wallpaperResult = satAiRepository.generateChatWallpaperBitmap(cleanPrompt)
+            val bitmap = wallpaperResult.getOrElse { err ->
+                _aiChatThemeState.value = AiChatThemeGenState.Error(
+                    err.localizedMessage?.takeIf { it.isNotBlank() }
+                        ?: "AI wallpaper generation failed."
+                )
+                return@launch
+            }
+
+            val savedFileUri = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = File(appContext.filesDir, "chat_wallpapers").apply { mkdirs() }
+                    val outFile = File(dir, "ai_${UUID.randomUUID()}.jpg")
+                    FileOutputStream(outFile).use { fos ->
+                        bitmap.compress(Bitmap.CompressFormat.JPEG, 88, fos)
+                    }
+                    bitmap.recycle()
+                    "file://${outFile.absolutePath}"
+                }.getOrNull()
+            }
+
+            if (savedFileUri.isNullOrBlank()) {
+                _aiChatThemeState.value = AiChatThemeGenState.Error("Failed to store generated AI wallpaper.")
+                return@launch
+            }
+
+            _aiChatThemeState.value = AiChatThemeGenState.Preview(
+                config = paletteConfig.copy(
+                    customWallpaperUri = savedFileUri,
+                    wallpaperDimAlpha = 0.22f
+                ),
+                summary = palette.summary
+            )
+        }
+    }
+
+    fun dismissAiThemeState() {
+        aiThemeJob?.cancel()
+        _aiChatThemeState.value = AiChatThemeGenState.Idle
     }
 
     // Voice & Video Calling Actions
@@ -3062,9 +3415,15 @@ class MessengerViewModel(
     }
 
     override fun onCleared() {
-        if (authState.value is AuthUiState.Authenticated && _systemNotificationsEnabled.value) {
-            BackgroundNotificationScheduler.schedulePeriodicSync(appContext)
-            BackgroundNotificationScheduler.scheduleBackgroundFollowUp(appContext, delaySeconds = 15L)
+        NotificationSyncPrefs.setAppInForeground(false)
+        if (authState.value is AuthUiState.Authenticated) {
+            if (_systemNotificationsEnabled.value) {
+                BackgroundNotificationScheduler.schedulePeriodicSync(appContext)
+                BackgroundNotificationScheduler.scheduleBackgroundFollowUp(appContext, delaySeconds = 15L)
+            }
+            if (_backgroundRunningEnabled.value) {
+                SatBackgroundSyncService.startIfAllowed(appContext)
+            }
         }
         callMediaController.release()
         contactDiscoveryService.stopObservingContacts()

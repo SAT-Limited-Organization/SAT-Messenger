@@ -13,6 +13,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -42,6 +44,7 @@ import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
@@ -60,6 +63,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -100,6 +104,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CommunitiesScreen(
     currentUserId: String,
@@ -119,12 +124,22 @@ fun CommunitiesScreen(
     onStartCommunityVideoCall: ((Community) -> Unit)? = null,
     onJoinActiveCall: ((CallSession) -> Unit)? = null,
     onAddCommunitySubgroup: ((Community, String) -> Unit)? = null,
+    onUpdateCommunitySettings: ((communityId: String, name: String, description: String?) -> Unit)? = null,
+    openCreateDialogSignal: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     var showCreateDialog by remember { mutableStateOf(false) }
+    LaunchedEffect(openCreateDialogSignal) {
+        if (openCreateDialogSignal > 0) {
+            showCreateDialog = true
+        }
+    }
     var activeAdminsCommunityId by remember { mutableStateOf<String?>(null) }
     var activeIconCommunityId by remember { mutableStateOf<String?>(null) }
+    var activeSettingsCommunityId by remember { mutableStateOf<String?>(null) }
+    var settingsCommunityName by remember { mutableStateOf("") }
+    var settingsCommunityDesc by remember { mutableStateOf("") }
     var activeAddSubgroupCommunity by remember { mutableStateOf<Community?>(null) }
     var newSubgroupTitle by remember { mutableStateOf("") }
     var pendingCommunityCallRequest by remember { mutableStateOf<Pair<Community, Boolean>?>(null) }
@@ -344,7 +359,10 @@ fun CommunitiesScreen(
                         Column(modifier = Modifier.padding(16.dp)) {
                             // Community Header
                             val isCommunityAdmin = community.creatorId == currentUserId || community.adminIds.contains(currentUserId)
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
                                 Box(
                                     modifier = Modifier
                                         .size(48.dp)
@@ -371,33 +389,19 @@ fun CommunitiesScreen(
                                 }
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(text = community.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = community.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                     Text(
                                         text = "${community.memberIds.size} members • ${community.description ?: "Departmental Community"}",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                if (isCommunityAdmin) {
-                                    IconButton(
-                                        onClick = { activeIconCommunityId = community.id },
-                                        modifier = Modifier.testTag("community_edit_icon_${community.id}")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.PhotoCamera,
-                                            contentDescription = "Edit Community Icon",
-                                            tint = SatTeal
-                                        )
-                                    }
-                                }
-                                IconButton(
-                                    onClick = { activeAdminsCommunityId = community.id },
-                                    modifier = Modifier.testTag("community_manage_admins_${community.id}")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.AdminPanelSettings,
-                                        contentDescription = "Manage Community Admins",
-                                        tint = SatTeal
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 IconButton(
@@ -420,6 +424,67 @@ fun CommunitiesScreen(
                                     ) {
                                         Text("Join", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                     }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(8.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                if (isCommunityAdmin && onUpdateCommunitySettings != null) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            settingsCommunityName = community.name
+                                            settingsCommunityDesc = community.description.orEmpty()
+                                            activeSettingsCommunityId = community.id
+                                        },
+                                        shape = RoundedCornerShape(18.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier.testTag("community_settings_${community.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Settings,
+                                            contentDescription = "Community Settings",
+                                            tint = SatElectricBlue,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Settings", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                                if (isCommunityAdmin) {
+                                    OutlinedButton(
+                                        onClick = { activeIconCommunityId = community.id },
+                                        shape = RoundedCornerShape(18.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier.testTag("community_edit_icon_${community.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.PhotoCamera,
+                                            contentDescription = "Edit Community Icon",
+                                            tint = SatTeal,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Icon", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = { activeAdminsCommunityId = community.id },
+                                    shape = RoundedCornerShape(18.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier.testTag("community_manage_admins_${community.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.AdminPanelSettings,
+                                        contentDescription = "Manage Community Admins",
+                                        tint = SatTeal,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Admins", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                                 }
                             }
 
@@ -717,6 +782,201 @@ fun CommunitiesScreen(
                 }
             }
         }
+        activeSettingsCommunityId?.let { targetId ->
+            communities.firstOrNull { it.id == targetId }?.let { targetCommunity ->
+                val canManage = targetCommunity.creatorId == currentUserId ||
+                    targetCommunity.adminIds.contains(currentUserId)
+                if (canManage && onUpdateCommunitySettings != null) {
+                    BackHandler { activeSettingsCommunityId = null }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .clickable { activeSettingsCommunityId = null }
+                            .padding(20.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 8.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = false, onClick = {})
+                        ) {
+                            Column(modifier = Modifier.padding(20.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Community Settings",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    IconButton(onClick = { activeSettingsCommunityId = null }) {
+                                        Icon(imageVector = Icons.Default.Close, contentDescription = "Close")
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(12.dp))
+                                OutlinedTextField(
+                                    value = settingsCommunityName,
+                                    onValueChange = { settingsCommunityName = it },
+                                    label = { Text("Community Name") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("community_settings_name_input")
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                OutlinedTextField(
+                                    value = settingsCommunityDesc,
+                                    onValueChange = { settingsCommunityDesc = it },
+                                    label = { Text("Community Description") },
+                                    maxLines = 4,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("community_settings_description_input")
+                                )
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            activeSettingsCommunityId = null
+                                            activeIconCommunityId = targetCommunity.id
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(imageVector = Icons.Default.PhotoCamera, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Edit Icon")
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            activeSettingsCommunityId = null
+                                            activeAdminsCommunityId = targetCommunity.id
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(imageVector = Icons.Default.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Admins")
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(16.dp))
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    TextButton(
+                                        onClick = { activeSettingsCommunityId = null },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Cancel")
+                                    }
+                                    Button(
+                                        onClick = {
+                                            val cleanName = settingsCommunityName.trim()
+                                            if (cleanName.isNotBlank()) {
+                                                onUpdateCommunitySettings(
+                                                    targetCommunity.id,
+                                                    cleanName,
+                                                    settingsCommunityDesc.trim().ifBlank { null }
+                                                )
+                                                activeSettingsCommunityId = null
+                                            }
+                                        },
+                                        enabled = settingsCommunityName.trim().isNotBlank(),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("community_settings_save_button")
+                                    ) {
+                                        Text("Save Settings")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        activeAddSubgroupCommunity?.let { targetCommunity ->
+            BackHandler { activeAddSubgroupCommunity = null }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .clickable { activeAddSubgroupCommunity = null }
+                    .padding(20.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 8.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = false, onClick = {})
+                ) {
+                    Column(modifier = Modifier.padding(20.dp)) {
+                        Text(
+                            text = "Add Subgroup to ${targetCommunity.name}",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        OutlinedTextField(
+                            value = newSubgroupTitle,
+                            onValueChange = { newSubgroupTitle = it },
+                            label = { Text("Subgroup Room Name") },
+                            placeholder = { Text("e.g. Hardware Team, Support") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("add_community_subgroup_input")
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            TextButton(
+                                onClick = { activeAddSubgroupCommunity = null },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Cancel")
+                            }
+                            Button(
+                                onClick = {
+                                    val trimmed = newSubgroupTitle.trim()
+                                    if (trimmed.isNotBlank()) {
+                                        onAddCommunitySubgroup?.invoke(targetCommunity, trimmed)
+                                        activeAddSubgroupCommunity = null
+                                    }
+                                },
+                                enabled = newSubgroupTitle.trim().isNotBlank(),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("confirm_add_community_subgroup_button")
+                            ) {
+                                Text("Create Room")
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     if (showCreateDialog) {
@@ -729,46 +989,6 @@ fun CommunitiesScreen(
                     onCreateCommunity(name, desc, subgroups)
                 }
                 showCreateDialog = false
-            }
-        )
-    }
-
-    activeAddSubgroupCommunity?.let { targetCommunity ->
-        AlertDialog(
-            onDismissRequest = { activeAddSubgroupCommunity = null },
-            title = { Text("Add Subgroup to ${targetCommunity.name}") },
-            text = {
-                OutlinedTextField(
-                    value = newSubgroupTitle,
-                    onValueChange = { newSubgroupTitle = it },
-                    label = { Text("Subgroup Room Name") },
-                    placeholder = { Text("e.g. Hardware Team, Support") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("add_community_subgroup_input")
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val trimmed = newSubgroupTitle.trim()
-                        if (trimmed.isNotBlank()) {
-                            onAddCommunitySubgroup?.invoke(targetCommunity, trimmed)
-                            activeAddSubgroupCommunity = null
-                        }
-                    },
-                    enabled = newSubgroupTitle.trim().isNotBlank(),
-                    modifier = Modifier.testTag("confirm_add_community_subgroup_button")
-                ) {
-                    Text("Create Room")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { activeAddSubgroupCommunity = null }) {
-                    Text("Cancel")
-                }
             }
         )
     }

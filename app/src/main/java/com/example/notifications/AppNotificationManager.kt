@@ -1,6 +1,7 @@
 package com.example.notifications
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -73,10 +74,22 @@ class AppNotificationManager(private val context: Context) {
                 setShowBadge(true)
             }
 
+            val bgServiceChannel = NotificationChannel(
+                CHANNEL_BACKGROUND_SERVICE_ID,
+                context.getString(R.string.notification_channel_bg_service_name),
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = context.getString(R.string.notification_channel_bg_service_desc)
+                setShowBadge(false)
+                enableLights(false)
+                enableVibration(false)
+            }
+
             manager.createNotificationChannel(messagesChannel)
             manager.createNotificationChannel(updatesChannel)
             manager.createNotificationChannel(callsChannel)
             manager.createNotificationChannel(socialChannel)
+            manager.createNotificationChannel(bgServiceChannel)
         }
     }
 
@@ -379,6 +392,42 @@ class AppNotificationManager(private val context: Context) {
         NotificationManagerCompat.from(context).cancel(notificationIdForChat(chatId))
     }
 
+    fun buildBackgroundServiceNotification(pausePendingIntent: PendingIntent? = null): Notification {
+        ensureNotificationChannels()
+
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val openPendingIntent = PendingIntent.getActivity(
+            context,
+            NOTIFICATION_ID_BACKGROUND_SYNC,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val builder = NotificationCompat.Builder(context, CHANNEL_BACKGROUND_SERVICE_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(context.getString(R.string.bg_service_notification_title))
+            .setContentText(context.getString(R.string.bg_service_notification_body))
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+            .setOngoing(true)
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(openPendingIntent)
+
+        if (pausePendingIntent != null) {
+            builder.addAction(
+                0,
+                context.getString(R.string.bg_service_action_pause),
+                pausePendingIntent
+            )
+        }
+
+        return builder.build()
+    }
+
     fun cancelAll() {
         NotificationManagerCompat.from(context).cancelAll()
     }
@@ -388,6 +437,7 @@ class AppNotificationManager(private val context: Context) {
         const val CHANNEL_UPDATES_ID = "sat_updates_channel"
         const val CHANNEL_CALLS_ID = "sat_calls_channel"
         const val CHANNEL_SOCIAL_ID = "sat_friend_requests_channel"
+        const val CHANNEL_BACKGROUND_SERVICE_ID = "sat_background_service_channel"
         const val GROUP_MESSAGES = "sat_messenger_messages"
         const val EXTRA_CHAT_ID = "extra_chat_id"
         const val EXTRA_CALL_ID = "extra_call_id"
@@ -398,6 +448,7 @@ class AppNotificationManager(private val context: Context) {
         const val ACTION_DECLINE_CALL = "action_decline_call"
         const val ACTION_END_CALL = "action_end_call"
         const val NOTIFICATION_ID_TEST = 9001
+        const val NOTIFICATION_ID_BACKGROUND_SYNC = 9102
 
         fun notificationIdForChat(chatId: String): Int {
             return (chatId.hashCode() and 0x7FFFFFFF).coerceAtLeast(100)

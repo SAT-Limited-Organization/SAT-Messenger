@@ -186,4 +186,50 @@ class ThemePreferencesAndUiTest {
         assertEquals(SatNavyDark, darkBackground)
         assertNotEquals(lightBackground, darkBackground)
     }
+
+    @Test
+    fun profileScreen_backgroundRunningToggleAndBatterySettingsAction() {
+        var backgroundRunning by mutableStateOf(true)
+        var batterySettingsClicked = 0
+
+        composeRule.setContent {
+            SATMessengerTheme {
+                ProfileScreen(
+                    userProfile = UserProfile(
+                        userId = "user-bg-1",
+                        displayName = "Alex Mercer",
+                        email = "alex@sat.com"
+                    ),
+                    privacySettings = PrivacySettings(),
+                    blockedUsers = emptyList(),
+                    onBack = {},
+                    onUpdateProfile = { _, _, _ -> },
+                    onUpdatePrivacy = { _, _ -> },
+                    onUnblockUser = {},
+                    onSignOut = {},
+                    onDeleteAccount = {},
+                    backgroundRunningEnabled = backgroundRunning,
+                    isBackgroundServiceActive = backgroundRunning,
+                    isIgnoringBatteryOptimizations = false,
+                    onToggleBackgroundRunning = { backgroundRunning = it },
+                    onOpenBatterySettings = { batterySettingsClicked++ }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("background_running_switch").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("background_running_status_badge")
+            .performScrollTo()
+            .assertTextContains("Active")
+
+        composeRule.onNodeWithTag("background_running_switch").performClick()
+        composeRule.waitForIdle()
+        assertEquals(false, backgroundRunning)
+        composeRule.onNodeWithTag("background_running_status_badge")
+            .assertTextContains("Paused")
+
+        composeRule.onNodeWithTag("open_battery_settings_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, batterySettingsClicked)
+    }
 }

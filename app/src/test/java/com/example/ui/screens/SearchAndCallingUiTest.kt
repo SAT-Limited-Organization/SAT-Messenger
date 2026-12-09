@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import com.example.calling.CallMediaState
 import com.example.data.model.CallSession
@@ -26,6 +27,7 @@ import com.example.data.model.UserProfile
 import com.example.ui.screens.calls.ActiveCallScreen
 import com.example.ui.screens.calls.CallsHistoryScreen
 import com.example.ui.screens.calls.IncomingCallOverlay
+import com.example.ui.screens.chat.ChatDetailsScreen
 import com.example.ui.screens.chat.ChatScreen
 import com.example.ui.screens.chats.ChatListScreen
 import com.example.ui.screens.communities.CommunitiesScreen
@@ -675,4 +677,269 @@ class SearchAndCallingUiTest {
         assertEquals("call_hist_comm", redialedSessionId)
         assertEquals(true, redialIsVideo)
     }
+
+    @Test
+    fun chatListScreen_displaysStackedAiAndPlusFabsAndAskAiSearchBar() {
+        var aiClicked = false
+        var newChatClicked = false
+
+        composeRule.setContent {
+            SATMessengerTheme {
+                ChatListScreen(
+                    currentUserId = "u1",
+                    userProfile = UserProfile(userId = "u1", displayName = "Simba", email = "simba@sat.com"),
+                    chats = emptyList(),
+                    directoryUsers = emptyList(),
+                    statuses = emptyList(),
+                    channels = emptyList(),
+                    communities = emptyList(),
+                    onChatClick = {},
+                    onProfileClick = {},
+                    onNewChatClick = { newChatClicked = true },
+                    onManualClick = {},
+                    onPostStatus = { _, _, _ -> },
+                    onDeleteStatus = {},
+                    onMarkStatusViewed = {},
+                    onReplyToStatus = { _, _ -> },
+                    onToggleFollowChannel = {},
+                    onCreateChannel = { _, _, _, _, _, _, _ -> },
+                    onOpenChannel = {},
+                    onCreateCommunity = { _, _, _ -> },
+                    onJoinCommunity = {},
+                    onOpenUserSearch = {},
+                    onDirectMessageUser = {},
+                    onOpenSatAi = { aiClicked = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("ask_ai_search_pill").assertIsDisplayed()
+        composeRule.onNodeWithTag("sat_ai_fab").assertIsDisplayed().performClick()
+        assertTrue(aiClicked)
+
+        composeRule.onNodeWithTag("new_chat_fab").assertIsDisplayed().performClick()
+        assertTrue(newChatClicked)
+    }
+
+    @Test
+    fun selectContactDialog_showsQuickActionsAndSelfChatRow() {
+        var selfChatClicked = false
+        var newCommunityClicked = false
+        val me = UserProfile(userId = "u1", displayName = "Simba", email = "simba@sat.com")
+        val colleague = UserProfile(userId = "u2", displayName = "Aaron Chisha", email = "aaron@sat.com")
+
+        composeRule.setContent {
+            SATMessengerTheme {
+                NewChatDialog(
+                    users = listOf(me, colleague),
+                    onDismiss = {},
+                    onSelectUser = {},
+                    onCreateGroup = { _, _, _ -> },
+                    onOpenFindFriends = {},
+                    onOpenJoinInvite = {},
+                    currentUserProfile = me,
+                    onMessageYourself = { selfChatClicked = true },
+                    onOpenNewCommunity = { newCommunityClicked = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Select contact").assertIsDisplayed()
+        composeRule.onNodeWithText("New Group").assertIsDisplayed()
+        composeRule.onNodeWithText("New contact").assertIsDisplayed()
+        composeRule.onNodeWithText("New community").assertIsDisplayed()
+        composeRule.onNodeWithTag("select_contact_self_chat_row").assertIsDisplayed().performClick()
+        assertTrue(selfChatClicked)
+
+        composeRule.onNodeWithText("New community").performClick()
+        assertTrue(newCommunityClicked)
+    }
+
+    @Test
+    fun chatDetailsScreen_groupSettingsEditAllowedOnlyForAdmin() {
+        var updatedName: String? = null
+        var updatedDesc: String? = null
+        val groupChat = Chat(
+            id = "grp_admin_1",
+            type = "group",
+            name = "Mission Control",
+            description = "Old Charter",
+            memberIds = listOf("u_admin", "u_member"),
+            adminIds = listOf("u_admin"),
+            createdBy = "u_admin"
+        )
+
+        // Non-admin member cannot see Edit Settings
+        composeRule.setContent {
+            SATMessengerTheme {
+                ChatDetailsScreen(
+                    chat = groupChat,
+                    currentUserId = "u_member",
+                    messages = emptyList(),
+                    directoryUsers = emptyList(),
+                    onBack = {},
+                    onDirectMessageUser = {},
+                    onBlockUser = { _, _ -> },
+                    onReportUser = { _, _ -> },
+                    onUpdateGroupSettings = { n, d ->
+                        updatedName = n
+                        updatedDesc = d
+                    }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        assertTrue(composeRule.onAllNodesWithTag("group_edit_settings_button").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun chatDetailsScreen_groupAdminCanEditNameAndDescription() {
+        var updatedName: String? = null
+        var updatedDesc: String? = null
+        val groupChat = Chat(
+            id = "grp_admin_2",
+            type = "group",
+            name = "Mission Control",
+            description = "Old Charter",
+            memberIds = listOf("u_admin", "u_member"),
+            adminIds = listOf("u_admin"),
+            createdBy = "u_admin"
+        )
+
+        composeRule.setContent {
+            SATMessengerTheme {
+                ChatDetailsScreen(
+                    chat = groupChat,
+                    currentUserId = "u_admin",
+                    messages = emptyList(),
+                    directoryUsers = emptyList(),
+                    onBack = {},
+                    onDirectMessageUser = {},
+                    onBlockUser = { _, _ -> },
+                    onReportUser = { _, _ -> },
+                    onUpdateGroupSettings = { n, d ->
+                        updatedName = n
+                        updatedDesc = d
+                    }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("group_edit_settings_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("group_settings_name_input").performTextReplacement("Flight Operations")
+        composeRule.onNodeWithTag("group_settings_description_input").performTextReplacement("New Charter")
+        composeRule.onNodeWithTag("group_settings_save_button").performClick()
+
+        assertEquals("Flight Operations", updatedName)
+        assertEquals("New Charter", updatedDesc)
+    }
+
+    @Test
+    fun communitiesScreen_settingsButtonGatedByAdminAndSavesChanges() {
+        var savedName: String? = null
+        var savedDesc: String? = null
+        val commAdmin = Community(
+            id = "comm_admin",
+            name = "Orbital",
+            description = "Original Desc",
+            creatorId = "u_admin",
+            adminIds = listOf("u_admin"),
+            memberIds = listOf("u_admin", "u_member")
+        )
+        val commMemberOnly = Community(
+            id = "comm_member",
+            name = "Payloads",
+            description = "Readonly",
+            creatorId = "u_other",
+            adminIds = listOf("u_other"),
+            memberIds = listOf("u_other", "u_admin")
+        )
+
+        composeRule.setContent {
+            SATMessengerTheme {
+                CommunitiesScreen(
+                    currentUserId = "u_admin",
+                    communities = listOf(commAdmin, commMemberOnly),
+                    allChats = emptyList(),
+                    onOpenChat = {},
+                    onCreateCommunity = { _, _, _ -> },
+                    onJoinCommunity = {},
+                    onUpdateCommunitySettings = { _, name, desc ->
+                        savedName = name
+                        savedDesc = desc
+                    }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Admin sees settings button on comm_admin, NOT on comm_member
+        assertTrue(composeRule.onAllNodesWithTag("community_settings_comm_member").fetchSemanticsNodes().isEmpty())
+        composeRule.onNodeWithTag("community_settings_comm_admin").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("community_settings_name_input").performTextReplacement("Orbital Command")
+        composeRule.onNodeWithTag("community_settings_description_input").performTextReplacement("Updated Org")
+        composeRule.onNodeWithTag("community_settings_save_button").performClick()
+
+        assertEquals("Orbital Command", savedName)
+        assertEquals("Updated Org", savedDesc)
+    }
+
+    @Test
+    fun chatScreen_groupOverflowMenuShowsGroupSettingsOnlyForAdminAndOpensEditor() {
+        var savedName: String? = null
+        var savedDesc: String? = null
+        val groupChat = Chat(
+            id = "grp_menu_admin",
+            type = "group",
+            name = "Alpha Pod",
+            description = "Initial Topic",
+            memberIds = listOf("u_admin", "u_member"),
+            adminIds = listOf("u_admin"),
+            createdBy = "u_admin"
+        )
+
+        composeRule.setContent {
+            SATMessengerTheme {
+                ChatScreen(
+                    chat = groupChat,
+                    currentUserId = "u_admin",
+                    messages = emptyList(),
+                    registeredUsers = emptyList(),
+                    replyingTo = null,
+                    onBack = {},
+                    onSendMessage = { _, _, _ -> },
+                    onSwitchUser = {},
+                    onSetReplyingTo = {},
+                    onDeleteMessage = {},
+                    onBlockUser = { _, _ -> },
+                    onReportUser = { _, _ -> },
+                    onUpdateGroupSettings = { n, d ->
+                        savedName = n
+                        savedDesc = d
+                    }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("chat_menu_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("menu_group_settings").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("group_settings_name_input").performTextReplacement("Alpha Ops")
+        composeRule.onNodeWithTag("group_settings_description_input").performTextReplacement("Updated Topic")
+        composeRule.onNodeWithTag("group_settings_save_button").performClick()
+
+        assertEquals("Alpha Ops", savedName)
+        assertEquals("Updated Topic", savedDesc)
+    }
 }
+

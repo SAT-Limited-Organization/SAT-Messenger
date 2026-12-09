@@ -35,8 +35,11 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddComment
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Campaign
@@ -45,19 +48,25 @@ import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.DonutLarge
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Message
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.OndemandVideo
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -93,7 +102,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -202,28 +215,42 @@ fun ChatListScreen(
     onStartCommunityVideoCall: ((Community) -> Unit)? = null,
     onJoinActiveCall: ((CallSession) -> Unit)? = null,
     onAddCommunitySubgroup: ((Community, String) -> Unit)? = null,
+    onUpdateCommunitySettings: ((communityId: String, name: String, description: String?) -> Unit)? = null,
     onRedialGroupOrCommunityCall: ((CallSession, Boolean) -> Unit)? = null,
     requestedNavTab: MainNavTab? = null,
     onNavTabConsumed: () -> Unit = {},
+    requestedOpenCreateCommunity: Boolean = false,
+    onCreateCommunityRequestConsumed: () -> Unit = {},
+    onOpenChatThemes: (() -> Unit)? = null,
+    onOpenVideoTutorials: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var selectedNavTab by remember { mutableStateOf(MainNavTab.CHATS) }
+    var openCreateCommunitySignal by remember { mutableIntStateOf(0) }
     androidx.compose.runtime.LaunchedEffect(requestedNavTab) {
         if (requestedNavTab != null) {
             selectedNavTab = requestedNavTab
             onNavTabConsumed()
         }
     }
+    androidx.compose.runtime.LaunchedEffect(requestedOpenCreateCommunity) {
+        if (requestedOpenCreateCommunity) {
+            selectedNavTab = MainNavTab.COMMUNITIES
+            openCreateCommunitySignal++
+            onCreateCommunityRequestConsumed()
+        }
+    }
     var updatesSubTab by remember { mutableIntStateOf(0) } // 0: Status, 1: Channels
     var isSearchActive by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf("All") } // "All", "Direct", "Group Rooms"
+    var showTopOverflowMenu by remember { mutableStateOf(false) }
 
     val activeStatusUserIds = remember(statuses) {
         statuses.map { it.userId }.toSet()
     }
 
-    val filteredChats = remember(chats, searchQuery, directoryUsers, selectedFilter) {
+    val filteredChats = remember(chats, searchQuery, directoryUsers, selectedFilter, userProfile) {
         chats.filter { chat ->
             val matchesFilter = when (selectedFilter) {
                 "Pinned" -> chat.isPinned
@@ -238,11 +265,12 @@ fun ChatListScreen(
                 true
             } else {
                 val otherMemberId = chat.memberIds.firstOrNull { it != currentUserId }
+                val isSelfChat = chat.type != "group" && otherMemberId == null && chat.memberIds.contains(currentUserId)
                 val otherUser = directoryUsers.firstOrNull { it.userId == otherMemberId }
-                val title = if (chat.type == "group") {
-                    chat.name ?: "Group Chat"
-                } else {
-                    otherUser?.displayName ?: "Direct Message"
+                val title = when {
+                    chat.type == "group" -> chat.name ?: "Group Chat"
+                    isSelfChat -> "${userProfile?.displayName?.takeIf { it.isNotBlank() } ?: "You"} (You)"
+                    else -> otherUser?.displayName ?: "Direct Message"
                 }
                 title.contains(query, ignoreCase = true) ||
                     (otherUser != null && UserSearchMatcher.matches(otherUser, query)) ||
@@ -270,7 +298,7 @@ fun ChatListScreen(
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("chat_search_input")
+                                .testTag("chat_search_input_topbar")
                         )
                     } else {
                         Column {
@@ -282,20 +310,25 @@ fun ChatListScreen(
                                     MainNavTab.COMMUNITIES -> "Communities"
                                     MainNavTab.CONTACTS -> stringResource(R.string.contacts_title)
                                 },
+                                fontSize = if (selectedNavTab == MainNavTab.CHATS) 23.sp else 20.sp,
+                                letterSpacing = if (selectedNavTab == MainNavTab.CHATS) (-0.4).sp else 0.sp,
                                 style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                color = if (selectedNavTab == MainNavTab.CHATS) SatOnlineGreen else MaterialTheme.colorScheme.onSurface
                             )
-                            Text(
-                                text = "SAT LIMITED ENTERPRISE",
-                                style = MaterialTheme.typography.labelSmall,
-                                letterSpacing = 1.sp,
-                                color = MaterialTheme.colorScheme.primary
-                            )
+                            if (selectedNavTab != MainNavTab.CHATS) {
+                                Text(
+                                    text = "SAT LIMITED ENTERPRISE",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    letterSpacing = 1.sp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
                         }
                     }
                 },
                 actions = {
-                    if (selectedNavTab == MainNavTab.CHATS) {
+                    if (selectedNavTab != MainNavTab.CHATS || isSearchActive) {
                         IconButton(
                             onClick = {
                                 isSearchActive = !isSearchActive
@@ -310,31 +343,6 @@ fun ChatListScreen(
                         }
                     }
 
-                    // SAT Limited AI button
-                    IconButton(
-                        onClick = onOpenSatAi,
-                        modifier = Modifier.testTag("topbar_sat_ai_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.AutoAwesome,
-                            contentDescription = "Open SAT Limited AI",
-                            tint = SatTeal
-                        )
-                    }
-
-                    // Join via Invite Link button
-                    IconButton(
-                        onClick = onOpenJoinInvite,
-                        modifier = Modifier.testTag("topbar_join_invite_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Link,
-                            contentDescription = "Join via Invite Link",
-                            tint = SatElectricBlue
-                        )
-                    }
-
-                    // Global User Search button
                     IconButton(
                         onClick = onOpenUserSearch,
                         modifier = Modifier.testTag("open_global_user_search_button")
@@ -342,19 +350,83 @@ fun ChatListScreen(
                         Icon(
                             imageVector = Icons.Default.PersonSearch,
                             contentDescription = "Search Users by Name, Email, Phone",
-                            tint = SatTeal
+                            tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
 
-                    IconButton(
-                        onClick = onManualClick,
-                        modifier = Modifier.testTag("open_manual_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.HelpOutline,
-                            contentDescription = "App Manual & User Guide",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    Box {
+                        IconButton(
+                            onClick = { showTopOverflowMenu = true },
+                            modifier = Modifier.testTag("topbar_more_menu_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "More options"
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showTopOverflowMenu,
+                            onDismissRequest = { showTopOverflowMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Ask SAT Limited AI") },
+                                leadingIcon = {
+                                    Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = SatElectricBlue)
+                                },
+                                onClick = {
+                                    showTopOverflowMenu = false
+                                    onOpenSatAi()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Join via Invite Link") },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Link, contentDescription = null, tint = SatElectricBlue)
+                                },
+                                onClick = {
+                                    showTopOverflowMenu = false
+                                    onOpenJoinInvite()
+                                },
+                                modifier = Modifier.testTag("topbar_join_invite_button")
+                            )
+                            if (onOpenChatThemes != null) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.chat_theme_menu_label)) },
+                                    leadingIcon = {
+                                        Icon(Icons.Default.Palette, contentDescription = null, tint = SatElectricBlue)
+                                    },
+                                    onClick = {
+                                        showTopOverflowMenu = false
+                                        onOpenChatThemes()
+                                    },
+                                    modifier = Modifier.testTag("topbar_chat_themes_button")
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("App Manual & User Guide") },
+                                leadingIcon = {
+                                    Icon(Icons.Default.HelpOutline, contentDescription = null)
+                                },
+                                onClick = {
+                                    showTopOverflowMenu = false
+                                    onManualClick()
+                                },
+                                modifier = Modifier.testTag("open_manual_button")
+                            )
+                            if (onOpenVideoTutorials != null) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.video_tutorials_menu_label)) },
+                                    leadingIcon = {
+                                        Icon(Icons.Default.OndemandVideo, contentDescription = null, tint = SatTeal)
+                                    },
+                                    onClick = {
+                                        showTopOverflowMenu = false
+                                        onOpenVideoTutorials()
+                                    },
+                                    modifier = Modifier.testTag("open_video_tutorials_button")
+                                )
+                            }
+                        }
                     }
 
                     Box(
@@ -368,7 +440,7 @@ fun ChatListScreen(
                             avatarUrl = userProfile?.avatarUrl,
                             isOnline = userProfile?.isOnline ?: true,
                             availabilityStatus = userProfile?.resolvedAvailability(),
-                            size = 36.dp
+                            size = 32.dp
                         )
                     }
                 },
@@ -401,12 +473,60 @@ fun ChatListScreen(
                             Icon(imageVector = Icons.Default.Chat, contentDescription = "Chats")
                         }
                     },
-                    label = { Text("Chats", fontWeight = if (selectedNavTab == MainNavTab.CHATS) FontWeight.Bold else FontWeight.Normal) },
+                    label = {
+                        Text(
+                            text = "Chats",
+                            fontWeight = if (selectedNavTab == MainNavTab.CHATS) FontWeight.Bold else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = SatElectricBlue,
-                        indicatorColor = SatElectricBlue.copy(alpha = 0.15f)
+                        selectedIconColor = SatOnlineGreen,
+                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                        indicatorColor = SatOnlineGreen.copy(alpha = 0.20f)
                     ),
                     modifier = Modifier.testTag("tab_chats")
+                )
+
+                NavigationBarItem(
+                    selected = selectedNavTab == MainNavTab.UPDATES,
+                    onClick = { selectedNavTab = MainNavTab.UPDATES },
+                    icon = { Icon(imageVector = Icons.Default.DonutLarge, contentDescription = "Updates") },
+                    label = {
+                        Text(
+                            text = "Updates",
+                            fontWeight = if (selectedNavTab == MainNavTab.UPDATES) FontWeight.Bold else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = SatOnlineGreen,
+                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                        indicatorColor = SatOnlineGreen.copy(alpha = 0.20f)
+                    ),
+                    modifier = Modifier.testTag("tab_updates")
+                )
+
+                NavigationBarItem(
+                    selected = selectedNavTab == MainNavTab.COMMUNITIES,
+                    onClick = { selectedNavTab = MainNavTab.COMMUNITIES },
+                    icon = { Icon(imageVector = Icons.Default.Groups, contentDescription = "Communities") },
+                    label = {
+                        Text(
+                            text = "Communities",
+                            fontWeight = if (selectedNavTab == MainNavTab.COMMUNITIES) FontWeight.Bold else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = SatOnlineGreen,
+                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                        indicatorColor = SatOnlineGreen.copy(alpha = 0.20f)
+                    ),
+                    modifier = Modifier.testTag("tab_communities")
                 )
 
                 val missedCallsCount = remember(calls, currentUserId) {
@@ -454,41 +574,11 @@ fun ChatListScreen(
                         )
                     },
                     colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = SatTeal,
-                        indicatorColor = SatTeal.copy(alpha = 0.15f)
+                        selectedIconColor = SatOnlineGreen,
+                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                        indicatorColor = SatOnlineGreen.copy(alpha = 0.20f)
                     ),
                     modifier = Modifier.testTag("tab_calls")
-                )
-
-                NavigationBarItem(
-                    selected = selectedNavTab == MainNavTab.UPDATES,
-                    onClick = { selectedNavTab = MainNavTab.UPDATES },
-                    icon = { Icon(imageVector = Icons.Default.DonutLarge, contentDescription = "Updates") },
-                    label = {
-                        Text(
-                            text = "Updates",
-                            fontWeight = if (selectedNavTab == MainNavTab.UPDATES) FontWeight.Bold else FontWeight.Normal,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = SatTeal,
-                        indicatorColor = SatTeal.copy(alpha = 0.15f)
-                    ),
-                    modifier = Modifier.testTag("tab_updates")
-                )
-
-                NavigationBarItem(
-                    selected = selectedNavTab == MainNavTab.COMMUNITIES,
-                    onClick = { selectedNavTab = MainNavTab.COMMUNITIES },
-                    icon = { Icon(imageVector = Icons.Default.Groups, contentDescription = "Communities") },
-                    label = { Text("Communities", fontWeight = if (selectedNavTab == MainNavTab.COMMUNITIES) FontWeight.Bold else FontWeight.Normal) },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = SatElectricBlue,
-                        indicatorColor = SatElectricBlue.copy(alpha = 0.15f)
-                    ),
-                    modifier = Modifier.testTag("tab_communities")
                 )
 
                 val incomingFriendRequestsCount = remember(friendRequests, currentUserId) {
@@ -523,12 +613,15 @@ fun ChatListScreen(
                     label = {
                         Text(
                             text = stringResource(R.string.contacts_tab_label),
-                            fontWeight = if (selectedNavTab == MainNavTab.CONTACTS) FontWeight.Bold else FontWeight.Normal
+                            fontWeight = if (selectedNavTab == MainNavTab.CONTACTS) FontWeight.Bold else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     },
                     colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = SatTeal,
-                        indicatorColor = SatTeal.copy(alpha = 0.15f)
+                        selectedIconColor = SatOnlineGreen,
+                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                        indicatorColor = SatOnlineGreen.copy(alpha = 0.20f)
                     ),
                     modifier = Modifier.testTag("tab_contacts")
                 )
@@ -540,18 +633,64 @@ fun ChatListScreen(
                 enter = scaleIn(animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy)) + fadeIn(),
                 exit = scaleOut() + fadeOut()
             ) {
-                FloatingActionButton(
-                    onClick = onNewChatClick,
-                    containerColor = SatElectricBlue,
-                    contentColor = Color.White,
-                    shape = CircleShape,
-                    modifier = Modifier.testTag("new_chat_fab")
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = "New Chat",
-                        modifier = Modifier.size(28.dp)
-                    )
+                    // SAT Limited AI Floating Action Button stacked directly above (+)
+                    Surface(
+                        onClick = onOpenSatAi,
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        shadowElevation = 6.dp,
+                        tonalElevation = 2.dp,
+                        modifier = Modifier
+                            .size(46.dp)
+                            .minimumInteractiveComponentSize()
+                            .semantics(mergeDescendants = true) {}
+                            .testTag("sat_ai_fab")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            Canvas(modifier = Modifier.size(23.dp)) {
+                                drawCircle(
+                                    brush = Brush.sweepGradient(
+                                        colors = listOf(
+                                            Color(0xFF4F46E5),
+                                            Color(0xFF8B5CF6),
+                                            Color(0xFF06B6D4),
+                                            Color(0xFF3B82F6),
+                                            Color(0xFF4F46E5)
+                                        )
+                                    ),
+                                    style = Stroke(width = 4.4.dp.toPx(), cap = StrokeCap.Round)
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Default.AutoAwesome,
+                                contentDescription = "Open SAT Limited AI",
+                                tint = Color.Transparent,
+                                modifier = Modifier.size(1.dp)
+                            )
+                        }
+                    }
+
+                    // Primary New Chat / Select Contact (+) FAB
+                    FloatingActionButton(
+                        onClick = onNewChatClick,
+                        containerColor = SatOnlineGreen,
+                        contentColor = Color.White,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.testTag("new_chat_fab")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AddComment,
+                            contentDescription = "New Chat",
+                            modifier = Modifier.size(25.dp)
+                        )
+                    }
                 }
             }
         },
@@ -573,8 +712,10 @@ fun ChatListScreen(
                         chats = chats,
                         filteredChats = filteredChats,
                         searchQuery = searchQuery,
+                        onSearchQueryChange = { searchQuery = it },
                         selectedFilter = selectedFilter,
                         currentUserId = currentUserId,
+                        userProfile = userProfile,
                         directoryUsers = directoryUsers,
                         activeStatusUserIds = activeStatusUserIds,
                         unreadCounts = unreadCounts,
@@ -664,6 +805,8 @@ fun ChatListScreen(
                         onStartCommunityVideoCall = onStartCommunityVideoCall,
                         onJoinActiveCall = onJoinActiveCall,
                         onAddCommunitySubgroup = onAddCommunitySubgroup,
+                        onUpdateCommunitySettings = onUpdateCommunitySettings,
+                        openCreateDialogSignal = openCreateCommunitySignal,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -708,8 +851,10 @@ private fun ChatsTabContent(
     chats: List<Chat>,
     filteredChats: List<Chat>,
     searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
     selectedFilter: String,
     currentUserId: String,
+    userProfile: UserProfile?,
     directoryUsers: List<UserProfile>,
     activeStatusUserIds: Set<String>,
     unreadCounts: Map<String, Int> = emptyMap(),
@@ -785,13 +930,106 @@ private fun ChatsTabContent(
                 }
             }
         }
+        // Pill search + SAT Limited AI bar matching reference layout
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp)
+                .testTag("ask_ai_search_pill")
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 8.dp, top = 7.dp, bottom = 7.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Search,
+                    contentDescription = "Search chats",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Box(modifier = Modifier.weight(1f)) {
+                    if (searchQuery.isEmpty()) {
+                        Text(
+                            text = "Ask SAT Limited AI or Search",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    BasicTextField(
+                        value = searchQuery,
+                        onValueChange = onSearchQueryChange,
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(
+                            color = MaterialTheme.colorScheme.onSurface
+                        ),
+                        cursorBrush = SolidColor(SatOnlineGreen),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("chat_search_input")
+                    )
+                }
+                if (searchQuery.isNotEmpty()) {
+                    IconButton(
+                        onClick = { onSearchQueryChange("") },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Clear search",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                Surface(
+                    onClick = onOpenSatAi,
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                    modifier = Modifier.testTag("pinned_sat_ai_card")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                    ) {
+                        Canvas(modifier = Modifier.size(14.dp)) {
+                            drawCircle(
+                                brush = Brush.sweepGradient(
+                                    colors = listOf(
+                                        Color(0xFF4F46E5),
+                                        Color(0xFF8B5CF6),
+                                        Color(0xFF06B6D4),
+                                        Color(0xFF4F46E5)
+                                    )
+                                ),
+                                style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "AI",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+        }
+
         val directCount = remember(chats) { chats.count { it.type != "group" } }
         val groupCount = remember(chats) { chats.count { it.type == "group" } }
         val pinnedCount = remember(chats) { chats.count { it.isPinned } }
 
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             item {
@@ -799,10 +1037,12 @@ private fun ChatsTabContent(
                     selected = selectedFilter == "All",
                     onClick = { onFilterChange("All") },
                     label = { Text("All (${chats.size})") },
+                    shape = RoundedCornerShape(20.dp),
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = SatElectricBlue,
-                        selectedLabelColor = Color.White
+                        selectedContainerColor = SatOnlineGreen.copy(alpha = 0.18f),
+                        selectedLabelColor = SatOnlineGreen
                     ),
+                    border = null,
                     modifier = Modifier.testTag("filter_chip_all")
                 )
             }
@@ -811,13 +1051,16 @@ private fun ChatsTabContent(
                     selected = selectedFilter == "Pinned",
                     onClick = { onFilterChange("Pinned") },
                     leadingIcon = {
-                        Icon(imageVector = Icons.Default.PushPin, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(imageVector = Icons.Default.PushPin, contentDescription = null, modifier = Modifier.size(15.dp))
                     },
                     label = { Text("Pinned ($pinnedCount)") },
+                    shape = RoundedCornerShape(20.dp),
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = SatElectricBlue,
-                        selectedLabelColor = Color.White
+                        selectedContainerColor = SatOnlineGreen.copy(alpha = 0.18f),
+                        selectedLabelColor = SatOnlineGreen,
+                        selectedLeadingIconColor = SatOnlineGreen
                     ),
+                    border = null,
                     modifier = Modifier.testTag("filter_chip_pinned")
                 )
             }
@@ -825,14 +1068,13 @@ private fun ChatsTabContent(
                 FilterChip(
                     selected = selectedFilter == "Direct",
                     onClick = { onFilterChange("Direct") },
-                    leadingIcon = {
-                        Icon(imageVector = Icons.Default.Person, contentDescription = null, modifier = Modifier.size(16.dp))
-                    },
                     label = { Text("Direct ($directCount)") },
+                    shape = RoundedCornerShape(20.dp),
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = SatElectricBlue,
-                        selectedLabelColor = Color.White
+                        selectedContainerColor = SatOnlineGreen.copy(alpha = 0.18f),
+                        selectedLabelColor = SatOnlineGreen
                     ),
+                    border = null,
                     modifier = Modifier.testTag("filter_chip_direct")
                 )
             }
@@ -840,82 +1082,15 @@ private fun ChatsTabContent(
                 FilterChip(
                     selected = selectedFilter == "Group Rooms",
                     onClick = { onFilterChange("Group Rooms") },
-                    leadingIcon = {
-                        Icon(imageVector = Icons.Default.Groups, contentDescription = null, modifier = Modifier.size(16.dp))
-                    },
                     label = { Text("Groups ($groupCount)") },
+                    shape = RoundedCornerShape(20.dp),
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = SatTeal,
-                        selectedLabelColor = Color.Black
+                        selectedContainerColor = SatOnlineGreen.copy(alpha = 0.18f),
+                        selectedLabelColor = SatOnlineGreen
                     ),
+                    border = null,
                     modifier = Modifier.testTag("filter_chip_groups")
                 )
-            }
-        }
-
-        // Pinned SAT Limited AI Assistant Entry Card
-        Card(
-            onClick = onOpenSatAi,
-            shape = RoundedCornerShape(14.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = SatElectricBlue.copy(alpha = 0.12f)
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp)
-                .testTag("pinned_sat_ai_card")
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(CircleShape)
-                        .background(SatElectricBlue),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.AutoAwesome,
-                        contentDescription = "SAT Limited AI",
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "SAT Limited AI",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = SatTeal.copy(alpha = 0.22f)
-                        ) {
-                            Text(
-                                text = "Gemini + Search",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = SatTeal,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                    Text(
-                        text = "Ask AI, analyze photos, or search live web info",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
             }
         }
 
@@ -940,13 +1115,23 @@ private fun ChatsTabContent(
                     modifier = Modifier.align(Alignment.Center)
                 )
             } else {
-                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                LazyColumn(
+                    contentPadding = PaddingValues(bottom = 148.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
                     items(filteredChats, key = { it.id }) { chat ->
                         val isGroup = chat.type == "group"
                         val otherMemberId = chat.memberIds.firstOrNull { it != currentUserId }
-                        val otherUser = directoryUsers.firstOrNull { it.userId == otherMemberId }
+                        val isSelfChat = !isGroup && otherMemberId == null && chat.memberIds.contains(currentUserId)
+                        val otherUser = if (isSelfChat) userProfile else directoryUsers.firstOrNull { it.userId == otherMemberId }
 
                         val otherNameOrUsername = when {
+                            isSelfChat -> {
+                                val selfName = userProfile?.displayName?.takeIf { it.isNotBlank() }
+                                    ?: chat.participantNames[currentUserId]?.takeIf { it.isNotBlank() }
+                                    ?: "You"
+                                "$selfName (You)"
+                            }
                             otherUser != null && otherUser.displayName.isNotBlank() -> otherUser.displayName
                             otherUser != null && otherUser.email.isNotBlank() -> otherUser.email.substringBefore("@")
                             !otherMemberId.isNullOrBlank() && !chat.participantNames[otherMemberId].isNullOrBlank() -> chat.participantNames[otherMemberId]!!
@@ -955,28 +1140,24 @@ private fun ChatsTabContent(
                             else -> "User"
                         }
 
-                        val otherUsernameHandle = if (!isGroup) {
-                            otherUser?.email?.substringBefore("@")?.takeIf { it.isNotBlank() }?.let { "@$it" }
-                        } else null
-
                         val title = if (isGroup) {
                             chat.name?.takeIf { it.isNotBlank() } ?: "Group Room"
                         } else {
                             otherNameOrUsername
                         }
 
-                        val isOtherOnline = otherUser?.isOnline ?: false
+                        val isOtherOnline = if (isSelfChat) false else (otherUser?.isOnline ?: false)
                         val timeStr = formatTimestamp(chat.lastTimestamp?.toDate())
 
                         // Active typing in this chat
                         val isAnyoneTyping = chat.isTyping.any { (uid, typing) -> uid != currentUserId && typing }
 
                         // WhatsApp Status Ring Indicator on Avatar
-                        val hasActiveStatus = otherMemberId != null && activeStatusUserIds.contains(otherMemberId)
+                        val hasActiveStatus = !isSelfChat && otherMemberId != null && activeStatusUserIds.contains(otherMemberId)
 
                         val unread = unreadCounts[chat.id] ?: 0
                         val rowBackground by animateColorAsState(
-                            targetValue = if (chat.isPinned) SatElectricBlue.copy(alpha = 0.06f) else Color.Transparent,
+                            targetValue = if (chat.isPinned) SatOnlineGreen.copy(alpha = 0.04f) else Color.Transparent,
                             animationSpec = tween(durationMillis = 220),
                             label = "chat_row_bg_${chat.id}"
                         )
@@ -990,19 +1171,19 @@ private fun ChatsTabContent(
                                     onClick = { onChatClick(chat) },
                                     onLongClick = { selectedChatForActions = chat }
                                 )
-                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                                .padding(horizontal = 16.dp, vertical = 10.dp)
                                 .testTag("chat_item_${chat.id}"),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             UserAvatar(
                                 name = title,
                                 avatarUrl = if (isGroup) chat.iconUrl else otherUser?.avatarUrl,
-                                isOnline = if (isGroup) false else isOtherOnline,
-                                availabilityStatus = if (isGroup) null else otherUser?.resolvedAvailability(),
+                                isOnline = if (isGroup || isSelfChat) false else isOtherOnline,
+                                availabilityStatus = if (isGroup || isSelfChat) null else otherUser?.resolvedAvailability(),
                                 isGroup = isGroup,
                                 hasStatus = hasActiveStatus,
                                 statusRingColor = SatOnlineGreen,
-                                size = 52.dp
+                                size = 50.dp
                             )
 
                             Spacer(modifier = Modifier.width(14.dp))
@@ -1012,79 +1193,35 @@ private fun ChatsTabContent(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
+                                    Text(
+                                        text = title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
-                                    ) {
-                                        Text(
-                                            text = title,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false)
-                                        )
-                                        if (otherUsernameHandle != null && otherUsernameHandle != "@$title") {
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = otherUsernameHandle,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = SatTeal,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-
-                                    if (isGroup) {
-                                        Surface(
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = SatTeal.copy(alpha = 0.18f),
-                                            modifier = Modifier.padding(horizontal = 6.dp)
-                                        ) {
-                                            Text(
-                                                text = "${chat.memberIds.size} members",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = SatTeal,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                    }
+                                    )
 
                                     if (chat.isPinned) {
-                                        Surface(
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = SatElectricBlue.copy(alpha = 0.14f),
+                                        Box(
+                                            contentAlignment = Alignment.Center,
                                             modifier = Modifier
-                                                .padding(end = 6.dp)
+                                                .padding(horizontal = 4.dp)
+                                                .size(16.dp)
                                                 .semantics(mergeDescendants = true) {}
                                                 .testTag("chat_pinned_indicator_${chat.id}")
                                         ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.PushPin,
-                                                    contentDescription = stringResource(R.string.chat_pinned_badge),
-                                                    tint = SatElectricBlue,
-                                                    modifier = Modifier.size(11.dp)
-                                                )
-                                                Spacer(modifier = Modifier.width(3.dp))
-                                                Text(
-                                                    text = stringResource(R.string.chat_pinned_badge),
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = SatElectricBlue
-                                                )
-                                            }
+                                            Icon(
+                                                imageVector = Icons.Default.PushPin,
+                                                contentDescription = stringResource(R.string.chat_pinned_badge),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(13.dp)
+                                            )
                                         }
                                     }
 
                                     if (timeStr.isNotBlank()) {
+                                        Spacer(modifier = Modifier.width(4.dp))
                                         Text(
                                             text = timeStr,
                                             style = MaterialTheme.typography.labelSmall,
@@ -1094,7 +1231,7 @@ private fun ChatsTabContent(
                                     }
                                 }
 
-                                Spacer(modifier = Modifier.height(4.dp))
+                                Spacer(modifier = Modifier.height(3.dp))
 
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -1110,7 +1247,7 @@ private fun ChatsTabContent(
                                             Text(
                                                 text = "Typing...",
                                                 style = MaterialTheme.typography.bodyMedium,
-                                                color = SatTeal,
+                                                color = SatOnlineGreen,
                                                 fontWeight = FontWeight.Medium,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
@@ -1119,14 +1256,26 @@ private fun ChatsTabContent(
                                             val prefix = if (isGroup && !chat.lastSenderName.isNullOrBlank()) {
                                                 "${chat.lastSenderName}: "
                                             } else ""
-                                            Text(
-                                                text = prefix + (chat.lastMessageText ?: "No messages yet"),
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = if (unread > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                fontWeight = if (unread > 0) FontWeight.SemiBold else FontWeight.Normal,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                            val isSentByMe = chat.lastSenderId == currentUserId
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                if (isSentByMe) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.DoneAll,
+                                                        contentDescription = null,
+                                                        tint = SatElectricBlue,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                }
+                                                Text(
+                                                    text = prefix + (chat.lastMessageText ?: "No messages yet"),
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = if (unread > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    fontWeight = if (unread > 0) FontWeight.SemiBold else FontWeight.Normal,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
                                     }
 
@@ -1151,11 +1300,10 @@ private fun ChatsTabContent(
                                     }
 
                                     if (onTogglePinChat != null) {
-                                        Spacer(modifier = Modifier.width(4.dp))
                                         IconButton(
                                             onClick = { onTogglePinChat(chat.id, !chat.isPinned) },
                                             modifier = Modifier
-                                                .size(36.dp)
+                                                .size(28.dp)
                                                 .minimumInteractiveComponentSize()
                                                 .testTag("pin_chat_button_${chat.id}")
                                         ) {
@@ -1167,11 +1315,11 @@ private fun ChatsTabContent(
                                                     stringResource(R.string.chat_pin_to_top)
                                                 },
                                                 tint = if (chat.isPinned) {
-                                                    SatElectricBlue
+                                                    SatOnlineGreen
                                                 } else {
-                                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
                                                 },
-                                                modifier = Modifier.size(18.dp)
+                                                modifier = Modifier.size(15.dp)
                                             )
                                         }
                                     }
@@ -1179,8 +1327,8 @@ private fun ChatsTabContent(
                             }
                         }
                         HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.15f),
-                            modifier = Modifier.padding(start = 82.dp)
+                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.08f),
+                            modifier = Modifier.padding(start = 80.dp)
                         )
                         }
                     }

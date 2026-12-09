@@ -464,11 +464,12 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        isValidChat(incoming()) &&
                        (
-                         !incoming().diff(existing()).affectedKeys().hasAny(['adminIds']) ||
+                         existing().type != 'group' ||
+                         !incoming().diff(existing()).affectedKeys().hasAny(['name', 'description', 'iconUrl', 'adminIds']) ||
                          (
                            (!('adminIds' in existing()) || existing().adminIds == null || existing().adminIds.size() == 0 || request.auth.uid in existing().adminIds) &&
-                           incoming().adminIds is list &&
-                           incoming().adminIds.size() >= 1
+                           (!incoming().diff(existing()).affectedKeys().hasAny(['adminIds']) ||
+                            (incoming().adminIds is list && incoming().adminIds.size() >= 1))
                          )
                        );
 
@@ -541,15 +542,21 @@ service cloud.firestore {
                            (!('createdBy' in existing()) || incoming().createdBy == existing().createdBy) &&
                            isValidChatRoom(incoming()) &&
                            (
-                             !incoming().diff(existing()).affectedKeys().hasAny(['adminIds']) ||
+                             !incoming().diff(existing()).affectedKeys().hasAny(['name', 'description', 'iconUrl', 'adminIds']) ||
                              (
                                (
                                  ('createdBy' in existing() && request.auth.uid == existing().createdBy) ||
-                                 ('adminIds' in existing() && existing().adminIds is list && request.auth.uid in existing().adminIds)
+                                 ('adminIds' in existing() && existing().adminIds is list && request.auth.uid in existing().adminIds) ||
+                                 (!('createdBy' in existing()) && (!('adminIds' in existing()) || existing().adminIds == null || existing().adminIds.size() == 0))
                                ) &&
-                               incoming().adminIds is list &&
-                               incoming().adminIds.size() >= 1 &&
-                               (!('createdBy' in existing()) || existing().createdBy == null || existing().createdBy == '' || existing().createdBy in incoming().adminIds)
+                               (
+                                 !incoming().diff(existing()).affectedKeys().hasAny(['adminIds']) ||
+                                 (
+                                   incoming().adminIds is list &&
+                                   incoming().adminIds.size() >= 1 &&
+                                   (!('createdBy' in existing()) || existing().createdBy == null || existing().createdBy == '' || existing().createdBy in incoming().adminIds)
+                                 )
+                               )
                              )
                            )
                          ) ||

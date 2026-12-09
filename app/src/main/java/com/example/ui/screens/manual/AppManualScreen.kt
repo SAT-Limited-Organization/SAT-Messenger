@@ -46,14 +46,18 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.PlayCircleFilled
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -140,13 +144,13 @@ private val MANUAL_SECTIONS = listOf(
     ManualSection(
         id = "direct_chats",
         category = "Direct Chats",
-        title = "1-on-1 Messaging & Emoji Reactions",
+        title = "1-on-1 Messaging, Select Contact & Self-Chat",
         icon = Icons.Default.Person,
         badge = "Direct",
-        summary = "Communicate privately in real time with colleagues and friends using replies and emoji reactions.",
+        summary = "Start conversations cleanly from the stacked '+' Select contact sheet, including Message yourself (You) and emoji reactions.",
         steps = listOf(
-            "Tap the '+' (New Message) floating button or pick someone from the Contacts tab to start a 1-on-1 chat.",
-            "Chats display each contact's real name or @username handle rather than generic placeholders.",
+            "Tap the emerald '+' (New Message) button at the bottom-right of Chats to open the full-screen 'Select contact' picker, or use the top 'Ask SAT Limited AI or Search' bar.",
+            "Choose any registered user on SAT Messenger, tap your own '(You) Message yourself' row for private notes, or use 'New Group', 'New contact', 'New community', or 'Join via invite link'.",
             "Long-press any message bubble to add an emoji reaction (👍, ❤️, 😂, 😮, 😢, 🙏, 🔥, 🎉, 👏, 🚀) or tap '+' for the extended emoji grid.",
             "Long-press a message to Reply with a quoted snippet, Copy text, or Delete for everyone."
         ),
@@ -230,18 +234,18 @@ private val MANUAL_SECTIONS = listOf(
     ManualSection(
         id = "group_rooms",
         category = "Group Rooms",
-        title = "Group Chat Rooms",
+        title = "Group Chat Rooms & Admin Settings",
         icon = Icons.Default.Group,
         badge = "Collaborative",
-        summary = "Create flexible group rooms (solo or with colleagues), add participants anytime, host group calls, and share invite links.",
+        summary = "Create flexible group rooms, edit room name/charter/icon as an admin, add participants, host group calls, and share invite links.",
         steps = listOf(
-            "Tap the '+' button on the Chats screen and switch to the 'New Group' tab.",
-            "Enter a room name, optional charter/description, optional group icon, and select 0 or more initial colleagues/friends, then tap 'Create Group'.",
-            "Tap the room header to open Group Info and tap 'Add Participants' anytime to invite additional colleagues into the room.",
+            "Tap the '+' button on Chats to open Select contact, then tap 'New Group'.",
+            "Enter a room name, optional charter/description, optional group icon, and select 0 or more initial colleagues, then tap 'Create Group'.",
+            "Tap the room header to open Group Info: Group Admins see 'Edit Settings' and 'Change Group Icon' to rename the room, update its Topic & Charter, or swap its icon, plus 'Add Participants' anytime.",
             "Use the Phone or Video buttons in the group chat header to start a Group Voice Call or Group Video Call."
         ),
         tips = listOf(
-            "Incoming group messages show the sender's name and handle above each bubble for clarity."
+            "Only the group creator or promoted Group Admins can edit room settings, icons, or admin roles (enforced in Cloud Firestore rules)."
         )
     ),
     ManualSection(
@@ -281,15 +285,15 @@ private val MANUAL_SECTIONS = listOf(
     ManualSection(
         id = "whatsapp_communities",
         category = "Communities",
-        title = "Communities & Subgroup Hubs",
+        title = "Communities, Subgroups & Settings",
         icon = Icons.Default.Groups,
         badge = "Enterprise",
-        summary = "Organize departmental subgroup rooms and an announcements hub under one community with community-wide voice & video calling.",
+        summary = "Organize departmental subgroup rooms and an announcements hub under one community with admin settings and community-wide calling.",
         steps = listOf(
-            "Tap the 'Communities' tab on the bottom navigation bar and tap the '+' / Community button to create a hub with subgroup rooms.",
+            "Tap 'Communities' on the bottom bar (or '+' > 'New community' from Chats) to start a community hub with subgroup rooms.",
+            "Community Admins see the Settings gear icon and Camera icon on the community card to edit Community Name, Description, Icon, or Manage Admins.",
             "Admins can tap 'Add Subgroup' on any community card to create and link new subgroup rooms at any time.",
-            "Tap '📢 Announcements' to broadcast team-wide notices, or tap Voice Call / Video Call on the community card to start a Community Call.",
-            "Share a Community invite link so new members automatically sync into the Community, its Announcements hub, and linked subgroups."
+            "Tap '📢 Announcements' to broadcast team-wide notices, or tap Voice Call / Video Call on the community card to start a Community Call."
         ),
         tips = listOf(
             "When a Community Voice or Video Call is active, any member can tap 'Join Call' right from the community card."
@@ -301,9 +305,9 @@ private val MANUAL_SECTIONS = listOf(
         title = "SAT Limited AI Assistant",
         icon = Icons.Default.AutoAwesome,
         badge = "AI + App Check",
-        summary = "Chat with SAT Limited AI using Smart, Fast, or Reasoning modes, live Google Search grounding, photo Q&A, and built-in App Check diagnostics.",
+        summary = "Launch SAT Limited AI from the stacked AI button above '+' or the search bar for Smart, Fast, or Reasoning modes, web grounding, and photo Q&A.",
         steps = listOf(
-            "Tap the pinned 'SAT Limited AI' card on the Chats tab or the sparkle icon in the Chats top bar.",
+            "Tap the floating SAT Limited AI button stacked directly above '+' on Chats, or tap 'AI' inside the 'Ask SAT Limited AI or Search' bar.",
             "Choose a response mode: Smart (balanced + search), Fast (low-latency), or Reasoning (deep technical analysis).",
             "Toggle 'Google Search' to ground answers with live web queries and clickable source citation links, or attach a photo for visual analysis.",
             "If an error banner appears (e.g. 'App Check verification failed / Firebase App Check token is invalid'), ensure Google Play Services is enabled and updated, verify automatic Date & Time is turned on, make sure you are running the latest registered build (v${BuildConfig.VERSION_NAME}), and tap 'Retry'."
@@ -316,17 +320,17 @@ private val MANUAL_SECTIONS = listOf(
     ManualSection(
         id = "admin_roles_governance",
         category = "Admin Controls",
-        title = "Admin Promotion in Groups, Channels & Communities",
+        title = "Admin Permissions in Groups, Channels & Communities",
         icon = Icons.Default.AdminPanelSettings,
         badge = "Governance",
-        summary = "Promote trusted members to Admins or dismiss admin privileges in Group Rooms, Channels, and Communities.",
+        summary = "Promote trusted members to Admins and control who can edit Group Room, Channel, and Community settings.",
         steps = listOf(
-            "Group Rooms: Open Group Info or tap the Participants icon in the chat header, then tap 'Make Admin' or 'Dismiss' next to any non-creator member.",
-            "Channels: Open a channel as an admin and tap the Admin shield icon in the top bar (or Channel Settings > Manage Channel Admins) to promote followers or colleagues.",
-            "Communities: Tap the Admin shield icon on any community card in the Communities tab to manage Community Admins."
+            "Group Rooms: Open Group Info or tap the Participants icon in the chat header to 'Make Admin' or 'Dismiss'. Only Admins see and can use 'Edit Settings' (name, topic/charter) and 'Change Group Icon'.",
+            "Channels: Open a channel as an admin and tap the Admin shield or Settings icon in the top bar to edit channel rules or promote admins.",
+            "Communities: Admins see the Settings gear and Icon buttons on the community card to edit Community Name, Description, Icon, Add Subgroup, or Manage Community Admins."
         ),
         tips = listOf(
-            "Creators remain protected from demotion, and Cloud Firestore security rules verify admin privileges server-side."
+            "Creators remain protected from demotion, and Cloud Firestore security rules enforce admin permissions server-side."
         )
     ),
     ManualSection(
@@ -394,18 +398,18 @@ private val MANUAL_SECTIONS = listOf(
     ManualSection(
         id = "system_notifications",
         category = "Notifications & Badges",
-        title = "Phone Notification Center, FCM & Background Sync",
+        title = "Phone Notification Center, FCM & Background Running",
         icon = Icons.Default.NotificationsActive,
-        badge = "FCM + WorkManager",
-        summary = "Receive incoming messages, calls, and friend request alerts in your Notification Center—even when the app process is closed.",
+        badge = "Live + FCM",
+        summary = "Keep SAT Messenger running in the background with real-time foreground sync, FCM push alerts, and WorkManager catch-up even when minimized or closed.",
         steps = listOf(
             "Allow notification permission when prompted (or enable it from the Chats banner or Profile > Notification Center).",
-            "Firebase Cloud Messaging (FCM) paired with Jetpack WorkManager background sync delivers direct/group messages, calls, and friend requests even after swiping the app away or rebooting.",
-            "Open Profile & Settings > Notification Center to inspect your active FCM token status, tap Refresh FCM Token, or send a Test Notification.",
-            "Tapping any notification opens the exact conversation, incoming call, or Contacts Requests tab directly."
+            "Open Profile & Settings > Notification Center and keep 'Run in Background' enabled so SAT Messenger stays connected in real time via a quiet Foreground Connection Service paired with FCM and WorkManager.",
+            "Tap 'Battery Settings' in Profile & Settings if your phone's battery saver pauses background alerts so you can allow unrestricted background usage.",
+            "Use 'Sync FCM' or 'Send Test Notification' anytime to verify your device push token and Notification Center alerts."
         ),
         tips = listOf(
-            "Unread counts appear on each chat row and as a green badge on the Chats navigation tab."
+            "Tap 'Pause' directly on the background sync notification or toggle 'Run in Background' off anytime; unread counts update live and deep-link straight into the conversation or call."
         )
     ),
     ManualSection(
@@ -526,6 +530,22 @@ private val MANUAL_SECTIONS = listOf(
         tips = listOf(
             "Keep the same signing keystore across upgrades so Android installs updates cleanly without uninstalling existing local data."
         )
+    ),
+    ManualSection(
+        id = "video_tutorials",
+        category = "Video Tutorials",
+        title = "Offline Video Tutorials & Walkthroughs",
+        icon = Icons.Default.OndemandVideo,
+        badge = "6 Videos",
+        summary = "Watch step-by-step video walkthroughs for Sign-In, SAT Limited AI, Chat Themes, Groups & Admins, Calling, Stickers & Privacy directly inside the app or on GitHub Pages.",
+        steps = listOf(
+            "Tap 'Watch Video Tutorials' at the top of this Manual, on the Sign-In screen, inside Chats ⋮ > Video Tutorials, or in Profile & Settings.",
+            "Choose any of the 6 offline HD guides (Getting Started, AI & Themes, Groups & Admins, Calls & Stickers, Contacts & Alerts, Channels & Privacy).",
+            "Tap chapter jump pills (0:00, 0:04, 0:08, 0:12) to jump straight to any feature step, toggle 1.0x/1.25x/1.5x speed, or switch to fullscreen."
+        ),
+        tips = listOf(
+            "All 6 tutorial videos are bundled offline inside SAT Messenger and also published in the repository under docs/tutorials/."
+        )
     )
 )
 
@@ -533,10 +553,12 @@ private val MANUAL_SECTIONS = listOf(
 @Composable
 fun AppManualScreen(
     onBack: () -> Unit,
+    onOpenVideoTutorials: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
 
+    var showInlineTutorials by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("All") }
     val categories = listOf(
@@ -563,7 +585,8 @@ fun AppManualScreen(
         "Real-Time & Receipts",
         "Privacy & Safety",
         "Permissions & Storage",
-        "Downloads & Updates"
+        "Downloads & Updates",
+        "Video Tutorials"
     )
 
     val filteredSections = remember(searchQuery, selectedCategory) {
@@ -626,7 +649,8 @@ fun AppManualScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 16.dp)
+                .testTag("manual_lazy_column"),
             contentPadding = PaddingValues(vertical = 12.dp)
         ) {
             item {
@@ -682,6 +706,60 @@ fun AppManualScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = Color.White.copy(alpha = 0.8f)
                         )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Quick Launch Video Tutorials Card
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = SatElectricBlue.copy(alpha = 0.12f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            if (onOpenVideoTutorials != null) {
+                                onOpenVideoTutorials()
+                            } else {
+                                showInlineTutorials = true
+                            }
+                        }
+                        .testTag("manual_open_video_tutorials_button")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(14.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .background(SatElectricBlue, RoundedCornerShape(10.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PlayCircleFilled,
+                                contentDescription = "Watch Video Tutorials",
+                                tint = Color.White,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Watch Video Tutorials (6 Offline Guides)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Step-by-step interactive walkthroughs with chapter jumps",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
 
@@ -766,6 +844,18 @@ fun AppManualScreen(
                     Spacer(modifier = Modifier.height(12.dp))
                 }
             }
+        }
+    }
+
+    if (showInlineTutorials) {
+        Dialog(
+            onDismissRequest = { showInlineTutorials = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            VideoTutorialsScreen(
+                onBack = { showInlineTutorials = false },
+                onOpenManual = { showInlineTutorials = false }
+            )
         }
     }
 }

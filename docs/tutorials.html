@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Video Tutorials — SAT Messenger</title>
+  <meta name="description" content="Step-by-step MP4 video tutorials for SAT Messenger covering Google Sign-In, SAT Limited AI, Chat Themes, Group & Community Admins, Calls, Stickers, Contacts, and Updates." />
+  <link rel="icon" type="image/jpeg" href="assets/sat-messenger-logo.jpg" />
+  <link rel="stylesheet" href="styles.css" />
+  <style>
+    .tutorial-card {
+      background: var(--sat-navy-surface);
+      border: 1px solid var(--sat-navy-border);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      box-shadow: var(--shadow-card);
+    }
+    .tutorial-video {
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: #050b16;
+      display: block;
+    }
+    .tutorial-body {
+      padding: 1.1rem 1.25rem 1.25rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.65rem;
+    }
+    .tutorial-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+    }
+    .chapter-list {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.45rem;
+      margin-top: 0.25rem;
+    }
+    .chapter-btn {
+      text-align: left;
+      background: var(--sat-navy-elevated);
+      border: 1px solid var(--sat-navy-border);
+      color: var(--text-secondary);
+      border-radius: var(--radius-sm);
+      padding: 0.45rem 0.6rem;
+      font-size: 0.8rem;
+      cursor: pointer;
+      transition: border-color 0.16s ease, color 0.16s ease, background 0.16s ease;
+    }
+    .chapter-btn:hover {
+      border-color: var(--sat-teal);
+      color: var(--text-primary);
+      background: rgba(0, 212, 178, 0.12);
+    }
+    .chapter-btn strong {
+      color: var(--sat-teal);
+      margin-right: 0.25rem;
+    }
+    @media (max-width: 640px) {
+      .chapter-list {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <nav class="nav-inner" aria-label="Primary Navigation">
+      <a class="brand" href="index.html">
+        <img src="assets/sat-messenger-logo.jpg" alt="SAT Messenger Logo" />
+        <span>SAT Messenger</span>
+        <span class="brand-tag">Video Tutorials</span>
+      </a>
+      <div class="nav-links">
+        <a href="index.html">Overview &amp; Downloads</a>
+        <a href="manual.html">User Manual</a>
+        <a href="tutorials.html" class="active">Video Tutorials</a>
+        <a href="architecture.html">Architecture &amp; CI/CD</a>
+        <a href="https://github.com/SAT-Limited-Organization/SAT-Messenger" target="_blank" rel="noopener noreferrer">GitHub Repo</a>
+      </div>
+    </nav>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <img class="hero-logo" src="assets/sat-messenger-logo.jpg" alt="SAT Messenger App Icon" />
+      <div>
+        <h1>SAT Messenger Video Tutorials</h1>
+        <p>
+          Interactive MP4 walkthroughs stored directly in the repository (<code>docs/tutorials/</code>) and bundled offline inside the Android app
+          (accessible from the Sign-In screen, Chats menu, App Manual, and Profile &amp; Settings). Click any chapter timestamp to jump straight to that step.
+        </p>
+        <div class="badge-row">
+          <span class="pill teal">6 Full HD Walkthroughs</span>
+          <span class="pill blue">Bundled Offline in Android App</span>
+          <span class="pill green">v5.2.07.11.2026.14.5.9 (Build 6)</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="manual-controls">
+        <input
+          id="tutorialSearch"
+          class="search-input"
+          type="search"
+          placeholder="Search video tutorials (e.g. AI, Chat Themes, Admin, Invite, Voice, WhatsApp Stickers)..."
+          aria-label="Search SAT Messenger video tutorials"
+        />
+        <div id="tutorialCategoryChips" class="chip-row" role="tablist" aria-label="Tutorial categories"></div>
+      </div>
+
+      <div id="tutorialsGrid" class="grid-2"></div>
+      <p id="tutorialsEmptyState" class="callout" style="display: none;">
+        No video tutorials matched your search. Clear the filter or select <strong>All</strong> to see all 6 guides.
+      </p>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <p>
+      <strong>SAT Messenger</strong> · <a href="index.html">Overview &amp; Downloads</a> ·
+      <a href="manual.html">User Manual</a> ·
+      <a href="architecture.html">Architecture &amp; CI/CD</a> ·
+      <a href="privacy.html">Privacy Policy</a>
+    </p>
+  </footer>
+
+  <script>
+    const VIDEO_TUTORIALS = [
+      {
+        id: "getting_started",
+        category: "Getting Started",
+        badge: "Essential",
+        duration: "0:15",
+        title: "1. Getting Started, Sign-In & Navigation",
+        src: "tutorials/01_getting_started_and_navigation.mp4",
+        poster: "tutorials/posters/tut_getting_started.png",
+        summary: "Sign in securely with Google Credential Manager, switch across all 6 core tabs, use Quick AI, and open the offline Manual & Video Tutorials.",
+        chapters: [
+          { time: 0, label: "0:00", title: "Google Sign-In" },
+          { time: 4, label: "0:04", title: "Home Navigation" },
+          { time: 8, label: "0:08", title: "Search & Quick AI" },
+          { time: 12, label: "0:12", title: "Help & Tutorials" }
+        ]
+      },
+      {
+        id: "chats_ai_themes",
+        category: "Messaging & AI",
+        badge: "AI + Themes",
+        duration: "0:15",
+        title: "2. Chats, SAT Limited AI & Chat Themes",
+        src: "tutorials/02_chats_ai_and_customization.mp4",
+        poster: "tutorials/posters/tut_chats_ai_themes.png",
+        summary: "Start 1-on-1 or self-chats via '+', query SAT Limited AI with Smart/Fast/Reasoning + Google Search, and apply Chat Themes & Message Animations.",
+        chapters: [
+          { time: 0, label: "0:00", title: "Select Contact" },
+          { time: 4, label: "0:04", title: "SAT Limited AI" },
+          { time: 8, label: "0:08", title: "Chat Themes" },
+          { time: 12, label: "0:12", title: "Message Animations" }
+        ]
+      },
+      {
+        id: "groups_communities",
+        category: "Collaboration",
+        badge: "Admin Tools",
+        duration: "0:15",
+        title: "3. Groups, Communities, Admins & Invite Links",
+        src: "tutorials/03_groups_communities_and_invites.mp4",
+        poster: "tutorials/posters/tut_groups_communities.png",
+        summary: "Create flexible Group Rooms & Communities, edit room/community settings as an admin, promote admins, and share or redeem invite links.",
+        chapters: [
+          { time: 0, label: "0:00", title: "Create Groups" },
+          { time: 4, label: "0:04", title: "Admin Controls" },
+          { time: 8, label: "0:08", title: "Communities" },
+          { time: 12, label: "0:12", title: "Invite Links" }
+        ]
+      },
+      {
+        id: "calls_media",
+        category: "Calling & Media",
+        badge: "WebRTC + Vault",
+        duration: "0:15",
+        title: "4. Voice/Video Calls, Stickers & Voice Notes",
+        src: "tutorials/04_calls_voice_and_media.mp4",
+        poster: "tutorials/posters/tut_calls_media.png",
+        summary: "Place 1-on-1, Group & Community voice/video calls, tap animated stickers, sync custom packs in WhatsApp Sticker Vault, and record 90s voice clips.",
+        chapters: [
+          { time: 0, label: "0:00", title: "Voice & Video Calls" },
+          { time: 4, label: "0:04", title: "Animated Stickers" },
+          { time: 8, label: "0:08", title: "WhatsApp Vault" },
+          { time: 12, label: "0:12", title: "Voice Messages" }
+        ]
+      },
+      {
+        id: "contacts_status",
+        category: "Presence & Alerts",
+        badge: "Real-Time",
+        duration: "0:15",
+        title: "5. Contacts Sync, Live Status & Background Alerts",
+        src: "tutorials/05_contacts_status_and_notifications.mp4",
+        poster: "tutorials/posters/tut_contacts_status.png",
+        summary: "Discover registered friends from device contacts, broadcast live availability, share 24h Status updates, and keep Background Running active.",
+        chapters: [
+          { time: 0, label: "0:00", title: "Contacts & Friends" },
+          { time: 4, label: "0:04", title: "Live Availability" },
+          { time: 8, label: "0:08", title: "24h Status Stories" },
+          { time: 12, label: "0:12", title: "Background Running" }
+        ]
+      },
+      {
+        id: "channels_privacy",
+        category: "Broadcast & Security",
+        badge: "Compliance",
+        duration: "0:15",
+        title: "6. Channels, Privacy Controls & App Updates",
+        src: "tutorials/06_channels_privacy_and_updates.mp4",
+        poster: "tutorials/posters/tut_channels_privacy.png",
+        summary: "Subscribe to broadcast Channels, manage Read Receipts & Last Seen privacy, search & pin chats, and check GitHub Release updates in Profile.",
+        chapters: [
+          { time: 0, label: "0:00", title: "Broadcast Channels" },
+          { time: 4, label: "0:04", title: "Privacy Controls" },
+          { time: 8, label: "0:08", title: "In-Chat Search & Pins" },
+          { time: 12, label: "0:12", title: "App Updates & Sync" }
+        ]
+      }
+    ];
+
+    const categories = ["All", ...new Set(VIDEO_TUTORIALS.map(t => t.category))];
+    let activeCategory = "All";
+    let searchTerm = "";
+
+    const chipsEl = document.getElementById("tutorialCategoryChips");
+    const gridEl = document.getElementById("tutorialsGrid");
+    const emptyEl = document.getElementById("tutorialsEmptyState");
+    const searchEl = document.getElementById("tutorialSearch");
+
+    function renderChips() {
+      chipsEl.innerHTML = "";
+      categories.forEach(cat => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "chip" + (cat === activeCategory ? " active" : "");
+        btn.textContent = cat;
+        btn.addEventListener("click", () => {
+          activeCategory = cat;
+          renderChips();
+          renderTutorials();
+        });
+        chipsEl.appendChild(btn);
+      });
+    }
+
+    function renderTutorials() {
+      const q = searchTerm.trim().toLowerCase();
+      const filtered = VIDEO_TUTORIALS.filter(item => {
+        const matchCat = activeCategory === "All" || item.category === activeCategory;
+        const matchQ = !q ||
+          item.title.toLowerCase().includes(q) ||
+          item.summary.toLowerCase().includes(q) ||
+          item.category.toLowerCase().includes(q) ||
+          item.chapters.some(c => c.title.toLowerCase().includes(q));
+        return matchCat && matchQ;
+      });
+
+      gridEl.innerHTML = "";
+      emptyEl.style.display = filtered.length === 0 ? "block" : "none";
+
+      filtered.forEach(item => {
+        const card = document.createElement("article");
+        card.className = "tutorial-card";
+
+        const video = document.createElement("video");
+        video.className = "tutorial-video";
+        video.controls = true;
+        video.preload = "metadata";
+        video.poster = item.poster;
+        video.src = item.src;
+
+        const body = document.createElement("div");
+        body.className = "tutorial-body";
+
+        const meta = document.createElement("div");
+        meta.className = "tutorial-meta";
+        meta.innerHTML = `
+          <div>
+            <span class="pill teal">${item.category}</span>
+            <span class="pill blue">${item.badge}</span>
+          </div>
+          <a class="pill" href="${item.src}" download>Download MP4 (${item.duration})</a>
+        `;
+
+        const h3 = document.createElement("h3");
+        h3.style.margin = "0.2rem 0 0";
+        h3.textContent = item.title;
+
+        const desc = document.createElement("p");
+        desc.style.margin = "0";
+        desc.style.color = "var(--text-secondary)";
+        desc.textContent = item.summary;
+
+        const chaptersDiv = document.createElement("div");
+        chaptersDiv.className = "chapter-list";
+        item.chapters.forEach(ch => {
+          const cBtn = document.createElement("button");
+          cBtn.type = "button";
+          cBtn.className = "chapter-btn";
+          cBtn.innerHTML = `<strong>${ch.label}</strong> ${ch.title}`;
+          cBtn.addEventListener("click", () => {
+            video.currentTime = ch.time;
+            video.play().catch(() => {});
+          });
+          chaptersDiv.appendChild(cBtn);
+        });
+
+        body.appendChild(meta);
+        body.appendChild(h3);
+        body.appendChild(desc);
+        body.appendChild(chaptersDiv);
+        card.appendChild(video);
+        card.appendChild(body);
+        gridEl.appendChild(card);
+      });
+    }
+
+    searchEl.addEventListener("input", e => {
+      searchTerm = e.target.value;
+      renderTutorials();
+    });
+
+    renderChips();
+    renderTutorials();
+  </script>
+</body>
+</html>

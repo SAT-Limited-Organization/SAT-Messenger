@@ -93,4 +93,26 @@
     <string name="call_join_active">Join Call</string>
     <string name="group_add_participants">Add Participants</string>
     <string name="community_add_subgroup">Add Subgroup Room</string>
+    <string name="notification_channel_bg_service_name">Background Connection Service</string>
+    <string name="notification_channel_bg_service_desc">Keeps SAT Messenger ready to receive messages and calls in the background</string>
+    <string name="bg_service_notification_title">SAT Messenger Background Sync Active</string>
+    <string name="bg_service_notification_body">Connected for real-time messages, calls, and friend requests</string>
+    <string name="bg_service_action_pause">Pause</string>
+    <string name="bg_running_title">Run in Background</string>
+    <string name="bg_running_subtitle">Keep real-time message, call, and friend request sync active when SAT Messenger is minimized or closed.</string>
+    <string name="bg_battery_title">Unrestricted Battery Usage</string>
+    <string name="bg_battery_open_settings">Battery Settings</string>
+    <string name="chat_theme_screen_title">Chat theme</string>
+    <string name="chat_theme_apply_all">Apply to all chats</string>
+    <string name="chat_theme_reset_default">Reset to default</string>
+    <string name="chat_theme_action_bubble">Chat bubble</string>
+    <string name="chat_theme_action_wallpaper">Wallpaper</string>
+    <string name="chat_theme_action_use_ai">Use AI</string>
+    <string name="chat_animation_section_title">Message animation</string>
+    <string name="chat_theme_menu_label">Chat Theme</string>
+    <string name="profile_customize_chat_themes">Customize Chat Themes &amp; Animations</string>
+    <string name="video_tutorials_title">Video Tutorials</string>
+    <string name="video_tutorials_subtitle">6 offline step-by-step video walkthroughs for every SAT Messenger feature</string>
+    <string name="video_tutorials_menu_label">Video Tutorials</string>
+    <string name="profile_video_tutorials_button">Watch Video Tutorials</string>
 </resources>

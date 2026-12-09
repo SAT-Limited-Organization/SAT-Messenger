@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -67,6 +68,7 @@ import com.example.R
 import com.example.data.repository.AuthUiState
 import com.example.ui.components.ErrorCard
 import com.example.ui.screens.manual.AppManualScreen
+import com.example.ui.screens.manual.VideoTutorialsScreen
 import com.example.ui.theme.GoogleBrandBlue
 import com.example.ui.theme.GoogleBrandGreen
 import com.example.ui.theme.GoogleBrandRed
@@ -81,10 +83,12 @@ fun SignInScreen(
     onGoogleSignInClick: (Activity) -> Unit,
     onDismissError: () -> Unit = {},
     onOpenManual: (() -> Unit)? = null,
+    onOpenVideoTutorials: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     var showInlineManual by remember { mutableStateOf(false) }
+    var showInlineTutorials by remember { mutableStateOf(false) }
     val isLoading = authState is AuthUiState.Loading
 
     val bgPrimary = MaterialTheme.colorScheme.background
@@ -336,6 +340,67 @@ fun SignInScreen(
                     }
                 }
 
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Registration-site Video Tutorials Quick Access
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                    ),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = SatElectricBlue.copy(alpha = 0.35f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable {
+                            if (onOpenVideoTutorials != null) {
+                                onOpenVideoTutorials()
+                            } else {
+                                showInlineTutorials = true
+                            }
+                        }
+                        .testTag("registration_video_tutorials_button")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(SatElectricBlue.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.OndemandVideo,
+                                contentDescription = stringResource(R.string.video_tutorials_title),
+                                tint = SatElectricBlue,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.video_tutorials_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = stringResource(R.string.video_tutorials_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(14.dp))
 
                 Text(
@@ -364,7 +429,26 @@ fun SignInScreen(
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
             AppManualScreen(
-                onBack = { showInlineManual = false }
+                onBack = { showInlineManual = false },
+                onOpenVideoTutorials = {
+                    showInlineManual = false
+                    showInlineTutorials = true
+                }
+            )
+        }
+    }
+
+    if (showInlineTutorials) {
+        Dialog(
+            onDismissRequest = { showInlineTutorials = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            VideoTutorialsScreen(
+                onBack = { showInlineTutorials = false },
+                onOpenManual = {
+                    showInlineTutorials = false
+                    showInlineManual = true
+                }
             )
         }
     }

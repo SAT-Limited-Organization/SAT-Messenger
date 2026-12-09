@@ -3,10 +3,17 @@ package com.example.ui.components
 import android.widget.Toast
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -64,14 +71,20 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -104,6 +117,9 @@ import com.example.ui.theme.SatTeal
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * Reusable MessageBubble Composable that renders distinct UI styles for
@@ -132,6 +148,10 @@ fun MessageBubble(
     onSeekAudio: ((Message, Int) -> Unit)? = null,
     highlightQuery: String = "",
     isSearchHighlighted: Boolean = false,
+    outgoingBubbleColor: Color? = null,
+    outgoingTextColor: Color? = null,
+    incomingBubbleColor: Color? = null,
+    incomingTextColor: Color? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -157,20 +177,25 @@ fun MessageBubble(
     // Outgoing vs Incoming Color Scheme
     val bubbleColor = when {
         isBorderlessSticker -> Color.Transparent
-        isOutgoing -> SatOutgoingBubble
+        isOutgoing -> outgoingBubbleColor ?: SatOutgoingBubble
+        incomingBubbleColor != null -> incomingBubbleColor
         isDark -> SatIncomingBubbleDark
         else -> SatIncomingBubbleLight
     }
 
     val textColor = when {
         isBorderlessSticker -> MaterialTheme.colorScheme.onSurface
-        isOutgoing -> Color.White
+        isOutgoing -> outgoingTextColor ?: Color.White
+        incomingTextColor != null -> incomingTextColor
         else -> MaterialTheme.colorScheme.onSurface
     }
 
+    val isOutgoingLightInkSurface = isOutgoing && textColor.luminance() < 0.5f
+
     val secondaryTextColor = when {
         isBorderlessSticker -> MaterialTheme.colorScheme.onSurfaceVariant
-        isOutgoing -> Color.White.copy(alpha = 0.75f)
+        isOutgoing -> textColor.copy(alpha = 0.75f)
+        incomingTextColor != null -> textColor.copy(alpha = 0.72f)
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
@@ -181,11 +206,28 @@ fun MessageBubble(
         RoundedCornerShape(topStart = 4.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 16.dp)
     }
 
+    val searchPulseAlpha = if (isSearchHighlighted) {
+        val pulseTransition = rememberInfiniteTransition(label = "search_highlight_pulse")
+        pulseTransition.animateFloat(
+            initialValue = 0.55f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 700, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "search_highlight_alpha"
+        ).value
+    } else {
+        0f
+    }
+
     // Border: Highlighted search match or subtle delineation for incoming bubbles in dark theme
     val bubbleBorder = when {
-        isSearchHighlighted -> BorderStroke(2.dp, SatTeal)
+        isSearchHighlighted -> BorderStroke(2.dp, SatTeal.copy(alpha = searchPulseAlpha))
         isBorderlessSticker -> null
         !isOutgoing && isDark -> BorderStroke(0.5.dp, SatNavyBorder.copy(alpha = 0.6f))
+        !isOutgoing && incomingBubbleColor != null && incomingBubbleColor.luminance() > 0.9f ->
+            BorderStroke(0.5.dp, Color(0xFF101828).copy(alpha = 0.12f))
         else -> null
     }
 
@@ -264,9 +306,9 @@ fun MessageBubble(
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = if (isOutgoing) {
-                                Color.White.copy(alpha = 0.18f)
+                                textColor.copy(alpha = 0.14f)
                             } else {
-                                MaterialTheme.colorScheme.surface.copy(alpha = 0.5f)
+                                MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -278,7 +320,7 @@ fun MessageBubble(
                                         .width(3.5.dp)
                                         .height(32.dp)
                                         .clip(RoundedCornerShape(2.dp))
-                                        .background(if (isOutgoing) Color.White else SatElectricBlue)
+                                        .background(if (isOutgoing) textColor else SatElectricBlue)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Column(modifier = Modifier.weight(1f)) {
@@ -286,7 +328,7 @@ fun MessageBubble(
                                         text = message.replyToSender.takeIf { !it.isNullOrBlank() } ?: "Colleague",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (isOutgoing) Color.White else SatElectricBlueLight,
+                                        color = if (isOutgoing) textColor else SatElectricBlueLight,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -298,7 +340,7 @@ fun MessageBubble(
                                             highlightTextColor = Color.Black
                                         ),
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = if (isOutgoing) Color.White.copy(alpha = 0.85f) else textColor.copy(alpha = 0.8f),
+                                        color = if (isOutgoing) textColor.copy(alpha = 0.85f) else textColor.copy(alpha = 0.8f),
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -307,16 +349,94 @@ fun MessageBubble(
                         }
                     }
 
-                    // Rich Media: Sticker (borderless die-cut artwork)
+                    // Rich Media: Sticker (borderless animated die-cut artwork)
                     if (isBorderlessSticker) {
                         val stickerUrl = message.attachmentUrl!!
                         val stickerRequest = rememberDecodedImageRequest(stickerUrl, crossfade = false)
+                        val entryScale = remember(message.id) { Animatable(0.82f) }
+                        val entryTilt = remember(message.id) { Animatable(-5f) }
+                        val tapBounceScale = remember(message.id) { Animatable(1f) }
+                        val sparkleProgress = remember(message.id) { Animatable(0f) }
+                        var burstTrigger by remember(message.id) { mutableIntStateOf(0) }
+
+                        LaunchedEffect(message.id) {
+                            entryScale.animateTo(
+                                targetValue = 1f,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            )
+                        }
+                        LaunchedEffect(message.id) {
+                            entryTilt.animateTo(
+                                targetValue = 0f,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                    stiffness = Spring.StiffnessLow
+                                )
+                            )
+                        }
+                        LaunchedEffect(burstTrigger) {
+                            if (burstTrigger > 0) {
+                                tapBounceScale.animateTo(1.18f, animationSpec = tween(durationMillis = 85))
+                                tapBounceScale.animateTo(
+                                    targetValue = 1f,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                        stiffness = Spring.StiffnessMedium
+                                    )
+                                )
+                            }
+                        }
+                        LaunchedEffect(burstTrigger) {
+                            if (burstTrigger > 0) {
+                                sparkleProgress.snapTo(0f)
+                                sparkleProgress.animateTo(
+                                    targetValue = 1f,
+                                    animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing)
+                                )
+                            }
+                        }
+
+                        val stickerIdleTransition = rememberInfiniteTransition(label = "sticker_idle_${message.id}")
+                        val floatOffsetDp by stickerIdleTransition.animateFloat(
+                            initialValue = -2.5f,
+                            targetValue = 2.5f,
+                            animationSpec = infiniteRepeatable(
+                                animation = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
+                                repeatMode = RepeatMode.Reverse
+                            ),
+                            label = "sticker_float_y"
+                        )
+                        val breatheScale by stickerIdleTransition.animateFloat(
+                            initialValue = 0.985f,
+                            targetValue = 1.022f,
+                            animationSpec = infiniteRepeatable(
+                                animation = tween(durationMillis = 1900, easing = FastOutSlowInEasing),
+                                repeatMode = RepeatMode.Reverse
+                            ),
+                            label = "sticker_breathe"
+                        )
+                        val gentleTilt by stickerIdleTransition.animateFloat(
+                            initialValue = -1.4f,
+                            targetValue = 1.4f,
+                            animationSpec = infiniteRepeatable(
+                                animation = tween(durationMillis = 2600, easing = FastOutSlowInEasing),
+                                repeatMode = RepeatMode.Reverse
+                            ),
+                            label = "sticker_tilt"
+                        )
+
                         Box(
                             modifier = Modifier
                                 .size(156.dp)
                                 .clip(RoundedCornerShape(18.dp))
                                 .combinedClickable(
-                                    onClick = { onImageClick?.invoke(stickerUrl) },
+                                    onClick = {
+                                        burstTrigger++
+                                        onImageClick?.invoke(stickerUrl)
+                                    },
                                     onLongClick = { showActionMenu = true }
                                 )
                                 .testTag("sticker_attachment_${message.id}"),
@@ -326,8 +446,47 @@ fun MessageBubble(
                                 model = stickerRequest ?: stickerUrl,
                                 contentDescription = message.fileName?.takeIf { it.isNotBlank() } ?: "Sticker",
                                 contentScale = ContentScale.Fit,
-                                modifier = Modifier.size(152.dp)
+                                modifier = Modifier
+                                    .size(152.dp)
+                                    .graphicsLayer {
+                                        val combinedScale = entryScale.value * breatheScale * tapBounceScale.value
+                                        scaleX = combinedScale
+                                        scaleY = combinedScale
+                                        translationY = floatOffsetDp.dp.toPx()
+                                        rotationZ = entryTilt.value + gentleTilt
+                                    }
                             )
+
+                            val burst = sparkleProgress.value
+                            if (burst > 0f && burst < 0.99f) {
+                                Canvas(modifier = Modifier.size(152.dp)) {
+                                    val center = Offset(size.width / 2f, size.height / 2f)
+                                    val ringRadius = size.minDimension * (0.28f + burst * 0.24f)
+                                    val burstAlpha = (1f - burst).coerceIn(0f, 1f)
+                                    drawCircle(
+                                        color = SatTeal.copy(alpha = burstAlpha * 0.55f),
+                                        radius = ringRadius,
+                                        center = center,
+                                        style = Stroke(width = 3.dp.toPx())
+                                    )
+                                    val sparkleColors = listOf(
+                                        Color(0xFFFFD54F),
+                                        SatElectricBlue,
+                                        SatTeal
+                                    )
+                                    for (i in 0 until 6) {
+                                        val angle = (i * 60.0) * PI / 180.0
+                                        val dist = size.minDimension * (0.18f + burst * 0.30f)
+                                        val px = center.x + (cos(angle) * dist).toFloat()
+                                        val py = center.y + (sin(angle) * dist).toFloat()
+                                        drawCircle(
+                                            color = sparkleColors[i % sparkleColors.size].copy(alpha = burstAlpha),
+                                            radius = (5.dp.toPx() * (1f - burst * 0.4f)),
+                                            center = Offset(px, py)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -748,7 +907,8 @@ fun MessageBubble(
                                 MessageStatusIndicator(
                                     status = message.status,
                                     isOutgoing = true,
-                                    isRead = isSeenByOthers
+                                    isRead = isSeenByOthers,
+                                    outgoingContentColor = if (isOutgoingLightInkSurface) textColor else Color.White
                                 )
                             }
                         }
@@ -772,10 +932,26 @@ fun MessageBubble(
                         ) {
                             groupedReactions.forEach { (emoji, uids) ->
                                 val hasReacted = uids.contains(currentUserId)
+                                val chipScale = remember(emoji) { Animatable(1f) }
+                                var initialized by remember(emoji) { mutableStateOf(false) }
+                                LaunchedEffect(hasReacted, uids.size) {
+                                    if (!initialized) {
+                                        initialized = true
+                                    } else {
+                                        chipScale.animateTo(1.14f, animationSpec = tween(durationMillis = 85))
+                                        chipScale.animateTo(
+                                            targetValue = 1f,
+                                            animationSpec = spring(
+                                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                                stiffness = Spring.StiffnessMedium
+                                            )
+                                        )
+                                    }
+                                }
                                 val targetChipBg = if (hasReacted) {
                                     SatElectricBlue.copy(alpha = 0.35f)
                                 } else if (isOutgoing) {
-                                    Color.White.copy(alpha = 0.20f)
+                                    textColor.copy(alpha = 0.14f)
                                 } else {
                                     MaterialTheme.colorScheme.surfaceVariant
                                 }
@@ -795,6 +971,10 @@ fun MessageBubble(
                                     color = chipBg,
                                     border = BorderStroke(1.dp, chipBorder),
                                     modifier = Modifier
+                                        .graphicsLayer {
+                                            scaleX = chipScale.value
+                                            scaleY = chipScale.value
+                                        }
                                         .clip(RoundedCornerShape(12.dp))
                                         .combinedClickable(
                                             onClick = { onReact(emoji) },

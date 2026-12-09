@@ -2,12 +2,16 @@ package com.example.data.repository
 
 import android.graphics.Bitmap
 import android.util.Log
+import com.example.ui.theme.ChatWallpaperPattern
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.ImagePart
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.ai.type.ResponseModality
+import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.Tool
@@ -19,6 +23,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 
 enum class SatAiMode(
     val id: String,
@@ -29,7 +34,7 @@ enum class SatAiMode(
     SMART(
         id = "smart",
         label = "Smart",
-        modelName = "gemini-3.8-flash",
+        modelName = "gemini-4-hydrogen",
         description = "Balanced intelligence & live Google Search grounding"
     ),
     FAST(
@@ -75,6 +80,16 @@ data class SatAiStreamResult(
     val fullText: String,
     val webSearchQueries: List<String>,
     val groundingSources: List<GroundingSource>
+)
+
+data class AiGeneratedChatTheme(
+    val name: String,
+    val backgroundStartHex: Long,
+    val backgroundEndHex: Long,
+    val outgoingBubbleHex: Long,
+    val incomingBubbleHex: Long,
+    val pattern: ChatWallpaperPattern,
+    val summary: String
 )
 
 open class SatAiRepository {
@@ -137,6 +152,66 @@ open class SatAiRepository {
 
     private val reasoningGroundedModel: GenerativeModel by lazy {
         buildModel(SatAiMode.REASONING.modelName, ThinkingLevel.LOW, webGroundingEnabled = true)
+    }
+
+    private val chatThemeSchema: Schema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "name" to Schema.string(description = "Short 2-3 word theme title"),
+                "backgroundStartHex" to Schema.string(description = "6-digit hex color like #1B365D for top background gradient"),
+                "backgroundEndHex" to Schema.string(description = "6-digit hex color like #3B6E8C for bottom background gradient"),
+                "outgoingBubbleHex" to Schema.string(description = "6-digit hex color like #0B5CFF with clear contrast against background"),
+                "incomingBubbleHex" to Schema.string(description = "6-digit hex color like #FFFFFF or #1C273A with high legibility"),
+                "pattern" to Schema.enumeration(
+                    values = ChatWallpaperPattern.entries.map { it.storageKey },
+                    description = "Subtle wallpaper artwork pattern"
+                ),
+                "summary" to Schema.string(description = "Short 1-sentence visual description of the theme")
+            )
+        )
+    }
+
+    private val chatThemeSystemInstruction: Content by lazy {
+        content {
+            text(
+                "You are a mobile UI color-system designer creating readable, cohesive chat themes for SAT Messenger. " +
+                    "Return valid JSON matching the schema with distinct #RRGGBB hex colors for background gradient and message bubbles."
+            )
+        }
+    }
+
+    private fun buildThemeModel(modelName: String, level: ThinkingLevel): GenerativeModel {
+        val config = generationConfig {
+            responseMimeType = "application/json"
+            responseSchema = chatThemeSchema
+            maxOutputTokens = 4096
+            thinkingConfig = thinkingConfig {
+                thinkingLevel = level
+            }
+        }
+        return Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = config,
+            systemInstruction = chatThemeSystemInstruction
+        )
+    }
+
+    private val primaryThemeModel: GenerativeModel by lazy {
+        buildThemeModel(THEME_PRIMARY_MODEL, ThinkingLevel.LOW)
+    }
+
+    private val fallbackThemeModel: GenerativeModel by lazy {
+        buildThemeModel(SatAiMode.FAST.modelName, ThinkingLevel.MINIMAL)
+    }
+
+    private val wallpaperImageModel: GenerativeModel by lazy {
+        val config = generationConfig {
+            responseModalities = listOf(ResponseModality.IMAGE)
+        }
+        Firebase.ai.generativeModel(
+            modelName = WALLPAPER_IMAGE_MODEL,
+            generationConfig = config
+        )
     }
 
     private fun resolveModel(mode: SatAiMode, webGroundingEnabled: Boolean): GenerativeModel {
@@ -284,15 +359,16 @@ open class SatAiRepository {
             NON_FAILOVER_HTTP_REGEX.containsMatchIn(msg) && msg.contains("403")
     }
 
-    private fun isNonTransientFailure(error: Throwable): Boolean {
+    private fun isNetworkFailure(error: Throwable): Boolean {
         val msg = error.localizedMessage.orEmpty()
-        if (isAppCheckFailure(error)) return true
-        if (msg.contains("Unable to resolve host", ignoreCase = true) ||
+        return msg.contains("Unable to resolve host", ignoreCase = true) ||
             msg.contains("Failed to connect", ignoreCase = true) ||
             msg.contains("network", ignoreCase = true)
-        ) {
-            return true
-        }
+    }
+
+    private fun isNonTransientFailure(error: Throwable): Boolean {
+        val msg = error.localizedMessage.orEmpty()
+        if (isAppCheckFailure(error) || isNetworkFailure(error)) return true
         return error !is TimeoutCancellationException &&
             error !is RequestTimeoutException &&
             error !is QuotaExceededException &&
@@ -362,7 +438,10 @@ open class SatAiRepository {
                         TAG,
                         "AI attempt failed (mode=${attemptMode.modelName}, grounding=$attemptGrounding): ${e.localizedMessage}"
                     )
-                    if (isNonTransientFailure(e)) {
+                    if (isNonTransientFailure(e) && !attemptGrounding && attemptMode != SatAiMode.REASONING) {
+                        throw e
+                    }
+                    if (isAppCheckFailure(e) || isNetworkFailure(e)) {
                         throw e
                     }
                 }
@@ -382,30 +461,166 @@ open class SatAiRepository {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "SAT Limited AI inference failed", e)
-            val rawMessage = e.localizedMessage.orEmpty()
-            val userFriendlyError = when {
-                isAppCheckFailure(e) -> {
-                    IllegalStateException(
-                        "App Check verification failed ($rawMessage). Ensure Google Play Services and automatic Date & Time are enabled, install the latest registered SAT Messenger build, and retry."
-                    )
+            Result.failure(mapAiException(e))
+        }
+    }
+
+    open suspend fun generateChatThemePalette(prompt: String): Result<AiGeneratedChatTheme> {
+        val cleanPrompt = prompt.trim()
+        if (cleanPrompt.isBlank()) {
+            return Result.failure(IllegalArgumentException("Enter a theme style or mood prompt."))
+        }
+        return try {
+            val userInstruction = "Design a cohesive mobile chat theme for this aesthetic: \"$cleanPrompt\". " +
+                "Ensure outgoing and incoming message bubbles remain crisp and readable over the gradient background."
+
+            val attempts = listOf(
+                primaryThemeModel to PRIMARY_TIMEOUT_MS,
+                fallbackThemeModel to FALLBACK_TIMEOUT_MS
+            )
+
+            var lastError: Exception? = null
+            var rawJson: String? = null
+
+            for ((index, candidate) in attempts.withIndex()) {
+                val (model, timeoutMs) = candidate
+                try {
+                    rawJson = withTimeout(timeoutMs) {
+                        val buffer = StringBuilder()
+                        model.generateContentStream(userInstruction).collect { chunk ->
+                            buffer.append(chunk.text.orEmpty())
+                        }
+                        if (buffer.isBlank()) {
+                            model.generateContent(userInstruction).text.orEmpty()
+                        } else {
+                            buffer.toString()
+                        }
+                    }
+                    if (!rawJson.isNullOrBlank()) break
+                } catch (e: TimeoutCancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    lastError = e
+                    Log.w(TAG, "AI theme palette attempt ${index + 1} timed out after ${timeoutMs}ms")
+                    if (index == attempts.lastIndex) throw e
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    lastError = e
+                    Log.w(TAG, "AI theme palette attempt ${index + 1} failed: ${e.localizedMessage}")
+                    if (isNonTransientFailure(e) || index == attempts.lastIndex) {
+                        throw e
+                    }
                 }
-                rawMessage.contains("Unable to resolve host", ignoreCase = true) ||
-                    rawMessage.contains("Failed to connect", ignoreCase = true) ||
-                    rawMessage.contains("network", ignoreCase = true) -> {
-                    IllegalStateException(
-                        "Network unavailable. Check your internet connection and try again."
-                    )
-                }
-                else -> e
             }
-            Result.failure(userFriendlyError)
+
+            val jsonText = rawJson?.trim().orEmpty()
+            if (jsonText.isBlank()) {
+                throw (lastError ?: IllegalStateException("SAT AI returned an empty theme response."))
+            }
+
+            val json = JSONObject(jsonText)
+            val themeName = json.optString("name", "AI Theme").trim().ifBlank { "AI Theme" }
+            val startHex = parseHexColorToArgbLong(json.optString("backgroundStartHex"), 0xFF1A2A4AL)
+            val endHex = parseHexColorToArgbLong(json.optString("backgroundEndHex"), 0xFF2B4C7EL)
+            val outgoingHex = parseHexColorToArgbLong(json.optString("outgoingBubbleHex"), 0xFF0B5CFFL)
+            val incomingHex = parseHexColorToArgbLong(json.optString("incomingBubbleHex"), 0xFFF8FAFFL)
+            val pattern = ChatWallpaperPattern.fromStorageKey(json.optString("pattern"))
+            val summary = json.optString("summary", "Custom AI chat theme").trim()
+                .ifBlank { "Custom AI chat theme" }
+
+            Result.success(
+                AiGeneratedChatTheme(
+                    name = themeName,
+                    backgroundStartHex = startHex,
+                    backgroundEndHex = endHex,
+                    outgoingBubbleHex = outgoingHex,
+                    incomingBubbleHex = incomingHex,
+                    pattern = pattern,
+                    summary = summary
+                )
+            )
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "AI chat theme generation timed out", e)
+            Result.failure(IllegalStateException("AI theme generation timed out. Please try again."))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "AI chat theme generation failed", e)
+            Result.failure(mapAiException(e))
+        }
+    }
+
+    open suspend fun generateChatWallpaperBitmap(prompt: String): Result<Bitmap> {
+        val cleanPrompt = prompt.trim()
+        if (cleanPrompt.isBlank()) {
+            return Result.failure(IllegalArgumentException("Enter a prompt to generate wallpaper art."))
+        }
+        return try {
+            val wallpaperPrompt = "Clean atmospheric mobile chat background illustration: $cleanPrompt. " +
+                "No text, no words, no watermarks, balanced negative space and gentle contrast suitable behind chat bubbles."
+            val bitmap = withTimeout(WALLPAPER_TIMEOUT_MS) {
+                val response = wallpaperImageModel.generateContent(wallpaperPrompt)
+                response.candidates.firstOrNull()
+                    ?.content?.parts?.filterIsInstance<ImagePart>()
+                    ?.firstOrNull()?.image
+            }
+            if (bitmap != null) {
+                Result.success(bitmap)
+            } else {
+                Result.failure(IllegalStateException("AI did not return a wallpaper image. Please retry."))
+            }
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "AI wallpaper generation timed out", e)
+            Result.failure(IllegalStateException("AI wallpaper generation timed out after 60 seconds."))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "AI wallpaper generation failed", e)
+            Result.failure(mapAiException(e))
+        }
+    }
+
+    private fun mapAiException(e: Exception): Throwable {
+        val rawMessage = e.localizedMessage.orEmpty()
+        return when {
+            isAppCheckFailure(e) -> {
+                IllegalStateException(
+                    "App Check verification failed ($rawMessage). Ensure Google Play Services and automatic Date & Time are enabled, install the latest registered SAT Messenger build, and retry."
+                )
+            }
+            e is QuotaExceededException -> {
+                IllegalStateException("AI usage quota reached. Please try again later.")
+            }
+            rawMessage.contains("Unable to resolve host", ignoreCase = true) ||
+                rawMessage.contains("Failed to connect", ignoreCase = true) ||
+                rawMessage.contains("network", ignoreCase = true) -> {
+                IllegalStateException("Network unavailable. Check your internet connection and try again.")
+            }
+            else -> e
+        }
+    }
+
+    private fun parseHexColorToArgbLong(raw: String?, fallback: Long): Long {
+        if (raw.isNullOrBlank()) return fallback
+        val cleaned = raw.trim().removePrefix("#").removePrefix("0x").removePrefix("0X")
+        return try {
+            when (cleaned.length) {
+                6 -> 0xFF000000L or cleaned.toLong(16)
+                8 -> cleaned.toLong(16) and 0xFFFFFFFFL
+                else -> fallback
+            }
+        } catch (_: Exception) {
+            fallback
         }
     }
 
     private companion object {
         const val TAG = "SatAiRepository"
+        const val THEME_PRIMARY_MODEL = "gemini-4-hydrogen"
+        const val WALLPAPER_IMAGE_MODEL = "gemini-nano-banana-2.1"
         const val PRIMARY_TIMEOUT_MS = 25_000L
         const val FALLBACK_TIMEOUT_MS = 35_000L
+        const val WALLPAPER_TIMEOUT_MS = 60_000L
         val TRANSIENT_HTTP_REGEX = Regex("\\b(?:429|503|504)\\b")
         val NON_FAILOVER_HTTP_REGEX = Regex("\\b(?:400|401|403)\\b")
     }

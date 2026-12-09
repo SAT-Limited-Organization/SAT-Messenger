@@ -22,14 +22,19 @@ class SatBootReceiver : BroadcastReceiver() {
                 NotificationSyncPrefs.setLastSignedInUserId(appCtx, authUid)
             }
             val activeUid = authUid ?: NotificationSyncPrefs.getLastSignedInUserId(appCtx)
-            if (!activeUid.isNullOrBlank() && NotificationSyncPrefs.isSystemNotificationsEnabled(appCtx)) {
-                BackgroundNotificationScheduler.schedulePeriodicSync(appCtx)
-                BackgroundNotificationScheduler.scheduleBackgroundFollowUp(appCtx, delaySeconds = 5L)
-                val savedToken = NotificationSyncPrefs.getSavedFcmToken(appCtx)
-                if (!savedToken.isNullOrBlank() &&
-                    !NotificationSyncPrefs.isFcmTokenSynced(appCtx, activeUid, savedToken)
-                ) {
-                    BackgroundNotificationScheduler.enqueueTokenSync(appCtx, savedToken)
+            if (!activeUid.isNullOrBlank()) {
+                if (NotificationSyncPrefs.isSystemNotificationsEnabled(appCtx)) {
+                    BackgroundNotificationScheduler.schedulePeriodicSync(appCtx)
+                    BackgroundNotificationScheduler.scheduleBackgroundFollowUp(appCtx, delaySeconds = 5L)
+                    val savedToken = NotificationSyncPrefs.getSavedFcmToken(appCtx)
+                    if (!savedToken.isNullOrBlank() &&
+                        !NotificationSyncPrefs.isFcmTokenSynced(appCtx, activeUid, savedToken)
+                    ) {
+                        BackgroundNotificationScheduler.enqueueTokenSync(appCtx, savedToken)
+                    }
+                }
+                if (NotificationSyncPrefs.isBackgroundRunningEnabled(appCtx)) {
+                    SatBackgroundSyncService.startIfAllowed(appCtx)
                 }
             }
         }

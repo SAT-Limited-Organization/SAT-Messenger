@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -85,9 +86,12 @@ import com.example.ui.screens.dialogs.ReportDialog
 import com.example.ui.screens.dialogs.ShareInviteLinkDialog
 import com.example.data.repository.AppUpdateUiState
 import com.example.ui.screens.manual.AppManualScreen
+import com.example.ui.screens.manual.VideoTutorialsScreen
 import com.example.ui.screens.profile.ProfileScreen
 import com.example.ui.screens.profile.UpdatePromptDialog
 import com.example.ui.screens.search.UserSearchDialog
+import com.example.ui.screens.theme.ChatThemeScreen
+import com.example.ui.theme.ChatThemeCatalog
 import com.example.ui.theme.SATMessengerTheme
 import com.example.ui.theme.SatOnlineGreen
 import com.example.ui.theme.SatTeal
@@ -131,6 +135,11 @@ class MainActivity : ComponentActivity() {
                 MessengerViewModel(context.applicationContext)
             }
             val themeMode by viewModel.themeMode.collectAsState()
+            val defaultChatTheme by viewModel.defaultChatTheme.collectAsState()
+            val perChatThemes by viewModel.perChatThemes.collectAsState()
+            val chatMessageAnimationStyle by viewModel.chatMessageAnimationStyle.collectAsState()
+            val chatThemeTargetChatId by viewModel.chatThemeTargetChatId.collectAsState()
+            val aiChatThemeState by viewModel.aiChatThemeState.collectAsState()
             val isSystemDark = isSystemInDarkTheme()
             val useDarkTheme = when (themeMode) {
                 ThemeMode.SYSTEM -> isSystemDark
@@ -173,6 +182,8 @@ class MainActivity : ComponentActivity() {
                 val reportedTarget by viewModel.reportedTarget.collectAsState()
                 val toastMessage by viewModel.toastMessage.collectAsState()
                 val systemNotificationsEnabled by viewModel.systemNotificationsEnabled.collectAsState()
+                val backgroundRunningEnabled by viewModel.backgroundRunningEnabled.collectAsState()
+                val isBackgroundServiceActive by viewModel.isBackgroundServiceActive.collectAsState()
                 val fcmRegistrationToken by viewModel.fcmRegistrationToken.collectAsState()
                 val intentChatId by pendingNotificationChatId.collectAsState()
                 val intentNavTab by pendingNotificationNavTab.collectAsState()
@@ -244,6 +255,8 @@ class MainActivity : ComponentActivity() {
                 }
                 var notificationBannerDismissed by remember { mutableStateOf(false) }
                 var showPreAuthManual by remember { mutableStateOf(false) }
+                var showPreAuthVideoTutorials by remember { mutableStateOf(false) }
+                var requestedOpenCreateCommunity by remember { mutableStateOf(false) }
 
                 val openAppNotificationSettings: () -> Unit = {
                     val settingsIntent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
@@ -265,6 +278,26 @@ class MainActivity : ComponentActivity() {
                             "Unable to open Android App Settings.",
                             Toast.LENGTH_SHORT
                         ).show()
+                    }
+                }
+
+                var isIgnoringBatteryOptimizations by remember {
+                    mutableStateOf(
+                        runCatching {
+                            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                            pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+                        }.getOrDefault(false)
+                    )
+                }
+
+                val openBatteryOptimizationSettings: () -> Unit = {
+                    runCatching {
+                        val batteryIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(batteryIntent)
+                    }.onFailure {
+                        openAppDetailsSettings()
                     }
                 }
 
@@ -580,7 +613,12 @@ class MainActivity : ComponentActivity() {
                                     context,
                                     Manifest.permission.CAMERA
                                 ) == PackageManager.PERMISSION_GRANTED
+                                isIgnoringBatteryOptimizations = runCatching {
+                                    val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                                    pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+                                }.getOrDefault(false)
                                 viewModel.refreshDeviceContactsPermission()
+                                viewModel.syncBackgroundRunningState()
                             }
                             else -> Unit
                         }
@@ -594,6 +632,7 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(authState) {
                     if (authState is AuthUiState.Authenticated) {
                         showPreAuthManual = false
+                        showPreAuthVideoTutorials = false
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                             !hasNotificationPermission &&
                             !notificationPrefs.getBoolean("asked_post_notifications", false)
@@ -821,7 +860,20 @@ class MainActivity : ComponentActivity() {
                                             }
                                         },
                                         requestedNavTab = intentNavTab,
-                                        onNavTabConsumed = { pendingNotificationNavTab.value = null }
+                                        onNavTabConsumed = { pendingNotificationNavTab.value = null },
+                                        onUpdateCommunitySettings = { communityId, name, desc ->
+                                            viewModel.updateCommunitySettings(communityId, name, desc)
+                                        },
+                                        requestedOpenCreateCommunity = requestedOpenCreateCommunity,
+                                        onCreateCommunityRequestConsumed = {
+                                            requestedOpenCreateCommunity = false
+                                        },
+                                        onOpenChatThemes = {
+                                            viewModel.openChatThemeEditor(null, ScreenState.CHATS)
+                                        },
+                                        onOpenVideoTutorials = {
+                                            viewModel.openVideoTutorials(ScreenState.CHATS)
+                                        }
                                     )
                                 }
 
@@ -888,6 +940,11 @@ class MainActivity : ComponentActivity() {
                                                     viewModel.updateGroupIcon(chat.id, iconUrl)
                                                 }
                                             } else null,
+                                            onUpdateGroupSettings = if (chat.type == "group") {
+                                                { name, desc ->
+                                                    viewModel.updateGroupSettings(chat.id, name, desc)
+                                                }
+                                            } else null,
                                             onTogglePinChat = { isPinned ->
                                                 viewModel.setChatPinned(chat.id, isPinned)
                                             },
@@ -912,6 +969,14 @@ class MainActivity : ComponentActivity() {
                                             },
                                             onSyncWhatsAppStickerVault = {
                                                 viewModel.syncWhatsAppStickerVault()
+                                            },
+                                            resolvedChatTheme = ChatThemeCatalog.resolve(
+                                                perChatThemes[chat.id] ?: defaultChatTheme,
+                                                useDarkTheme
+                                            ),
+                                            messageAnimationStyle = chatMessageAnimationStyle,
+                                            onOpenChatTheme = {
+                                                viewModel.openChatThemeEditor(chat.id, ScreenState.CONVERSATION)
                                             }
                                         )
                                     } ?: run {
@@ -990,13 +1055,36 @@ class MainActivity : ComponentActivity() {
                                              viewModel.setThemeMode(mode)
                                          },
                                          fcmToken = fcmRegistrationToken,
-                                         onRefreshFcmToken = { viewModel.refreshFcmToken() }
+                                         onRefreshFcmToken = { viewModel.refreshFcmToken() },
+                                         backgroundRunningEnabled = backgroundRunningEnabled,
+                                         isBackgroundServiceActive = isBackgroundServiceActive,
+                                         isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
+                                         onToggleBackgroundRunning = { enabled ->
+                                             viewModel.setBackgroundRunningEnabled(enabled)
+                                         },
+                                         onOpenBatterySettings = openBatteryOptimizationSettings,
+                                         onOpenChatThemes = {
+                                             viewModel.openChatThemeEditor(null, ScreenState.PROFILE)
+                                         },
+                                         onOpenVideoTutorials = {
+                                             viewModel.openVideoTutorials(ScreenState.PROFILE)
+                                         }
                                      )
                                  }
 
                                 ScreenState.MANUAL -> {
                                     AppManualScreen(
-                                        onBack = { viewModel.navigateTo(ScreenState.CHATS) }
+                                        onBack = { viewModel.navigateTo(ScreenState.CHATS) },
+                                        onOpenVideoTutorials = {
+                                            viewModel.openVideoTutorials(ScreenState.MANUAL)
+                                        }
+                                    )
+                                }
+
+                                ScreenState.VIDEO_TUTORIALS -> {
+                                    VideoTutorialsScreen(
+                                        onBack = { viewModel.closeVideoTutorials() },
+                                        onOpenManual = { viewModel.navigateTo(ScreenState.MANUAL) }
                                     )
                                 }
 
@@ -1030,6 +1118,53 @@ class MainActivity : ComponentActivity() {
                                         onRespondToFriendRequest = { req, accept -> viewModel.respondToFriendRequest(req, accept) },
                                         onCancelOrRemoveFriend = { targetUser -> viewModel.cancelOrRemoveFriend(targetUser) },
                                         onDirectMessageUser = { targetUser -> viewModel.openDirectChatWithUser(targetUser) }
+                                    )
+                                }
+
+                                ScreenState.CHAT_THEME -> {
+                                    val targetChat = chatThemeTargetChatId?.let { targetId ->
+                                        chats.firstOrNull { it.id == targetId }
+                                            ?: activeChat?.takeIf { it.id == targetId }
+                                    }
+                                    val targetChatTitle = targetChat?.let { chat ->
+                                        if (chat.type == "group") {
+                                            chat.name?.takeIf { it.isNotBlank() } ?: "Group Room"
+                                        } else {
+                                            val otherId = chat.memberIds.firstOrNull { it != uid }
+                                            directoryUsers.firstOrNull { it.userId == otherId }?.displayName
+                                                ?: chat.participantNames[otherId]
+                                                ?: "this chat"
+                                        }
+                                    }
+                                    val editingConfig = chatThemeTargetChatId?.let { perChatThemes[it] } ?: defaultChatTheme
+                                    ChatThemeScreen(
+                                        currentConfig = editingConfig,
+                                        isDarkTheme = useDarkTheme,
+                                        chatTitle = targetChatTitle,
+                                        selectedAnimationStyle = chatMessageAnimationStyle,
+                                        aiThemeState = aiChatThemeState,
+                                        onBack = { viewModel.closeChatThemeEditor() },
+                                        onSelectConfig = { newConfig ->
+                                            viewModel.setChatTheme(chatThemeTargetChatId, newConfig)
+                                        },
+                                        onApplyToAllChats = { newConfig ->
+                                            viewModel.applyChatThemeToAllChats(newConfig)
+                                        },
+                                        onResetToDefault = {
+                                            viewModel.resetChatTheme(chatThemeTargetChatId)
+                                        },
+                                        onSelectAnimationStyle = { style ->
+                                            viewModel.setChatMessageAnimationStyle(style)
+                                        },
+                                        onImportWallpaperUri = { uri, onSaved ->
+                                            viewModel.importCustomWallpaperUri(uri, onSaved)
+                                        },
+                                        onGenerateAiTheme = { prompt, includeWallpaper ->
+                                            viewModel.generateAiChatTheme(prompt, includeWallpaper)
+                                        },
+                                        onDismissAiThemeState = {
+                                            viewModel.dismissAiThemeState()
+                                        }
                                     )
                                 }
                             }
@@ -1137,7 +1272,11 @@ class MainActivity : ComponentActivity() {
                                     },
                                     isSyncingDirectory = isSyncingDirectory,
                                     isDirectoryFromCache = isDirectoryFromCache,
-                                    onRefreshDirectory = { viewModel.refreshDirectoryUsers(silent = false) }
+                                    onRefreshDirectory = { viewModel.refreshDirectoryUsers(silent = false) },
+                                    currentUserProfile = userProfile,
+                                    onMessageYourself = { viewModel.openSelfChat() },
+                                    onOpenUserSearch = { viewModel.openUserSearchDialog() },
+                                    onOpenNewCommunity = { requestedOpenCreateCommunity = true }
                                 )
                             }
 
@@ -1302,9 +1441,21 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 } else {
-                    if (showPreAuthManual) {
+                    if (showPreAuthVideoTutorials) {
+                        VideoTutorialsScreen(
+                            onBack = { showPreAuthVideoTutorials = false },
+                            onOpenManual = {
+                                showPreAuthVideoTutorials = false
+                                showPreAuthManual = true
+                            }
+                        )
+                    } else if (showPreAuthManual) {
                         AppManualScreen(
-                            onBack = { showPreAuthManual = false }
+                            onBack = { showPreAuthManual = false },
+                            onOpenVideoTutorials = {
+                                showPreAuthManual = false
+                                showPreAuthVideoTutorials = true
+                            }
                         )
                     } else {
                         SignInScreen(
@@ -1317,6 +1468,9 @@ class MainActivity : ComponentActivity() {
                             },
                             onOpenManual = {
                                 showPreAuthManual = true
+                            },
+                            onOpenVideoTutorials = {
+                                showPreAuthVideoTutorials = true
                             }
                         )
                     }

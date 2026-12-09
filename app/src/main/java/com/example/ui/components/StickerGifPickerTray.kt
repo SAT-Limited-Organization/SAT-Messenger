@@ -1,5 +1,14 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -22,6 +31,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -53,11 +63,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -73,6 +85,9 @@ import com.example.media.StickerAsset
 import com.example.media.StickerGifCatalog
 import com.example.ui.theme.SatElectricBlue
 import com.example.ui.theme.SatTeal
+import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.sin
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -369,6 +384,18 @@ fun StickerGifPickerTray(
                         }
                     }
                 } else {
+                    val trayScope = rememberCoroutineScope()
+                    val trayFloatTransition = rememberInfiniteTransition(label = "sticker_tray_float")
+                    val trayFloatPhase by trayFloatTransition.animateFloat(
+                        initialValue = 0f,
+                        targetValue = (2f * PI).toFloat(),
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(durationMillis = 2800, easing = LinearEasing),
+                            repeatMode = RepeatMode.Restart
+                        ),
+                        label = "sticker_tray_phase"
+                    )
+
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(4),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
@@ -378,7 +405,12 @@ fun StickerGifPickerTray(
                             .fillMaxSize()
                             .testTag("sticker_picker_grid")
                     ) {
-                        items(filteredCustomStickers, key = { "vault_${it.id}" }) { customSticker ->
+                        itemsIndexed(filteredCustomStickers, key = { _, it -> "vault_${it.id}" }) { index, customSticker ->
+                            val tileScale = remember(customSticker.id) { Animatable(1f) }
+                            val phase = trayFloatPhase + index * 0.7f
+                            val floatY = sin(phase) * 2.2f
+                            val tilt = sin(phase * 0.5f) * 1.8f
+
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
@@ -387,9 +419,22 @@ fun StickerGifPickerTray(
                                     .fillMaxWidth()
                                     .aspectRatio(1f)
                                     .minimumInteractiveComponentSize()
+                                    .graphicsLayer {
+                                        scaleX = tileScale.value
+                                        scaleY = tileScale.value
+                                    }
                                     .clip(RoundedCornerShape(14.dp))
                                     .combinedClickable(
-                                        onClick = { onSelectCustomSticker(customSticker) },
+                                        onClick = {
+                                            trayScope.launch {
+                                                tileScale.animateTo(1.1f, tween(70))
+                                                tileScale.animateTo(
+                                                    1f,
+                                                    spring(dampingRatio = Spring.DampingRatioMediumBouncy)
+                                                )
+                                            }
+                                            onSelectCustomSticker(customSticker)
+                                        },
                                         onLongClick = { onDeleteCustomSticker(customSticker) }
                                     )
                                     .testTag("custom_sticker_item_${customSticker.id}")
@@ -410,6 +455,10 @@ fun StickerGifPickerTray(
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .fillMaxWidth()
+                                                .graphicsLayer {
+                                                    translationY = floatY
+                                                    rotationZ = tilt
+                                                }
                                         )
                                         Spacer(modifier = Modifier.height(2.dp))
                                         Text(
@@ -440,7 +489,12 @@ fun StickerGifPickerTray(
                                 }
                             }
                         }
-                        items(filteredStickers, key = { it.id }) { sticker ->
+                        itemsIndexed(filteredStickers, key = { _, it -> it.id }) { index, sticker ->
+                            val tileScale = remember(sticker.id) { Animatable(1f) }
+                            val phase = trayFloatPhase + index * 0.65f
+                            val floatY = sin(phase) * 2.2f
+                            val tilt = sin(phase * 0.5f) * 1.8f
+
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
@@ -448,8 +502,21 @@ fun StickerGifPickerTray(
                                     .fillMaxWidth()
                                     .aspectRatio(1f)
                                     .minimumInteractiveComponentSize()
+                                    .graphicsLayer {
+                                        scaleX = tileScale.value
+                                        scaleY = tileScale.value
+                                    }
                                     .clip(RoundedCornerShape(14.dp))
-                                    .clickable { onSelectSticker(sticker) }
+                                    .clickable {
+                                        trayScope.launch {
+                                            tileScale.animateTo(1.1f, tween(70))
+                                            tileScale.animateTo(
+                                                1f,
+                                                spring(dampingRatio = Spring.DampingRatioMediumBouncy)
+                                            )
+                                        }
+                                        onSelectSticker(sticker)
+                                    }
                                     .testTag("sticker_item_${sticker.id}")
                             ) {
                                 Column(
@@ -467,6 +534,10 @@ fun StickerGifPickerTray(
                                         modifier = Modifier
                                             .weight(1f)
                                             .fillMaxWidth()
+                                            .graphicsLayer {
+                                                translationY = floatY
+                                                rotationZ = tilt
+                                            }
                                     )
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(

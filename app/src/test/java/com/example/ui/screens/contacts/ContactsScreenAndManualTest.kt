@@ -164,59 +164,77 @@ class ContactsScreenAndManualTest {
 
         composeRule.onNodeWithTag("manual_search_field").performTextInput("Google")
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("manual_lazy_column").performScrollToNode(hasTestTag("manual_card_sign_in"))
         composeRule.onNodeWithText("Registration & Sign-In (Google)").assertIsDisplayed()
 
         composeRule.onNodeWithTag("manual_search_field").performTextClearance()
         composeRule.onNodeWithTag("manual_search_field").performTextInput("Contacts Sync")
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("manual_lazy_column").performScrollToNode(hasTestTag("manual_card_contacts_and_availability"))
         composeRule.onNodeWithText("Contacts Sync & Real-Time Availability").assertIsDisplayed()
 
         composeRule.onNodeWithTag("manual_search_field").performTextClearance()
         composeRule.onNodeWithTag("manual_search_field").performTextInput("Voice Recording")
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("manual_lazy_column").performScrollToNode(hasTestTag("manual_card_voice_messaging"))
         composeRule.onNodeWithText("Voice Recording & In-Chat Audio Playback").assertIsDisplayed()
         composeRule.onNodeWithText("Registration & Sign-In (Google)").assertDoesNotExist()
 
         composeRule.onNodeWithTag("manual_search_field").performTextClearance()
         composeRule.onNodeWithTag("manual_search_field").performTextInput("Channel, Group")
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("manual_lazy_column").performScrollToNode(hasTestTag("manual_card_invite_links"))
         composeRule.onNodeWithText("Channel, Group & Community Invite Links").assertIsDisplayed()
 
         composeRule.onNodeWithTag("manual_search_field").performTextClearance()
         composeRule.onNodeWithTag("manual_search_field").performTextInput("SAT Limited AI")
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("manual_lazy_column").performScrollToNode(hasTestTag("manual_card_sat_limited_ai"))
         composeRule.onNodeWithText("SAT Limited AI Assistant").assertIsDisplayed()
 
         composeRule.onNodeWithTag("manual_search_field").performTextClearance()
-        composeRule.onNodeWithTag("manual_search_field").performTextInput("Admin Promotion")
+        composeRule.onNodeWithTag("manual_search_field").performTextInput("Admin Permissions")
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Admin Promotion in Groups, Channels & Communities").assertIsDisplayed()
+        composeRule.onNodeWithTag("manual_lazy_column").performScrollToNode(hasTestTag("manual_card_admin_roles_governance"))
+        composeRule.onNodeWithText("Admin Permissions in Groups, Channels & Communities").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("manual_search_field").performTextClearance()
+        composeRule.onNodeWithTag("manual_search_field").performTextInput("Background Running")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("manual_lazy_column").performScrollToNode(hasTestTag("manual_card_system_notifications"))
+        composeRule.onNodeWithText("Phone Notification Center, FCM & Background Running").assertIsDisplayed()
 
         composeRule.onNodeWithTag("manual_search_field").performTextClearance()
         composeRule.onNodeWithTag("manual_search_field").performTextInput("Obtainium")
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("manual_lazy_column").performScrollToNode(hasTestTag("manual_card_downloads_and_updates"))
         composeRule.onNodeWithText("Downloads, Updates & Cross-Platform Packages").assertIsDisplayed()
 
         composeRule.onNodeWithTag("manual_search_field").performTextClearance()
         composeRule.onNodeWithTag("manual_search_field").performTextInput("Community Icons")
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("manual_lazy_column").performScrollToNode(hasTestTag("manual_card_profile_and_entity_icons"))
         composeRule.onNodeWithText("Profile, Group, Channel & Community Icons").assertIsDisplayed()
 
         composeRule.onNodeWithTag("manual_search_field").performTextClearance()
         composeRule.onNodeWithTag("manual_search_field").performTextInput("WhatsApp Sticker Vault")
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("manual_lazy_column").performScrollToNode(hasTestTag("manual_card_stickers_gifs_whatsapp"))
         composeRule.onNodeWithText("Stickers, GIFs & WhatsApp Sticker Vault").assertIsDisplayed()
 
         composeRule.onNodeWithTag("manual_search_field").performTextClearance()
         composeRule.onNodeWithTag("manual_search_field").performTextInput("App Check")
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("manual_lazy_column").performScrollToNode(hasTestTag("manual_card_sat_limited_ai"))
         composeRule.onNodeWithText("SAT Limited AI Assistant").assertIsDisplayed()
 
         composeRule.onNodeWithTag("manual_search_field").performTextClearance()
         composeRule.onNodeWithTag("manual_search_field").performTextInput("Dark Mode")
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("manual_lazy_column").performScrollToNode(hasTestTag("manual_card_appearance_and_theme"))
         composeRule.onNodeWithText("Dark Mode, Light Mode & Theme Preferences").assertIsDisplayed()
 
+        composeRule.onNodeWithTag("manual_lazy_column").performScrollToNode(hasTestTag("manual_app_version_text"))
         composeRule.onNodeWithTag("manual_app_version_text").assertIsDisplayed()
         composeRule.onNodeWithText(
             "Version ${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})"

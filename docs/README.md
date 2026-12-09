@@ -4,6 +4,7 @@ Welcome to the `/docs` portal for **SAT Messenger** (`com.satmessenger.satlimite
 
 - **Live Documentation Website:** [`docs/index.html`](index.html) *(enable GitHub Pages from branch `main` → folder `/docs`)*
 - **Interactive Web User Manual:** [`docs/manual.html`](manual.html)
+- **Interactive Video Tutorials:** [`docs/tutorials.html`](tutorials.html) *(6 MP4 walkthroughs in [`docs/tutorials/`](tutorials/))*
 - **Architecture, Firestore Schema & CI/CD:** [`docs/architecture.html`](architecture.html)
 - **Privacy Policy:** [`docs/privacy.html`](privacy.html)
 

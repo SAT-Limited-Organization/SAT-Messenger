@@ -1,5 +1,10 @@
 package com.example.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -27,11 +32,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -224,6 +234,7 @@ fun MessageStatusIndicator(
     status: String,
     isOutgoing: Boolean,
     isRead: Boolean = false,
+    outgoingContentColor: Color = Color.White,
     modifier: Modifier = Modifier
 ) {
     if (!isOutgoing) return
@@ -234,17 +245,44 @@ fun MessageStatusIndicator(
         status == "delivered" -> Icons.Default.DoneAll
         else -> Icons.Default.Done
     }
-    val tint = when {
+    val targetTint = when {
         effectivelyRead -> SatTeal
-        status == "delivered" -> Color.White.copy(alpha = 0.85f)
-        else -> Color.White.copy(alpha = 0.6f)
+        status == "delivered" -> outgoingContentColor.copy(alpha = 0.85f)
+        else -> outgoingContentColor.copy(alpha = 0.6f)
+    }
+    val tint by animateColorAsState(
+        targetValue = targetTint,
+        animationSpec = tween(durationMillis = 260),
+        label = "status_indicator_tint"
+    )
+    val popScale = remember { Animatable(1f) }
+    var wasReadBefore by remember { mutableStateOf(effectivelyRead) }
+    LaunchedEffect(effectivelyRead) {
+        if (effectivelyRead && !wasReadBefore) {
+            wasReadBefore = true
+            popScale.animateTo(1.32f, animationSpec = tween(durationMillis = 120))
+            popScale.animateTo(
+                1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMedium
+                )
+            )
+        } else {
+            wasReadBefore = effectivelyRead
+        }
     }
 
     Icon(
         imageVector = icon,
         contentDescription = if (effectivelyRead) "Read" else "Status $status",
         tint = tint,
-        modifier = modifier.size(14.dp)
+        modifier = modifier
+            .size(14.dp)
+            .graphicsLayer {
+                scaleX = popScale.value
+                scaleY = popScale.value
+            }
     )
 }
 

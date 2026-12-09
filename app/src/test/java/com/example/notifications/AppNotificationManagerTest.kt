@@ -7,6 +7,8 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.os.Build
 import android.util.Log
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
@@ -180,12 +182,48 @@ class AppNotificationManagerTest {
     }
 
     @Test
-    fun manifestDeclaresReceiveBootCompletedPermission() {
+    fun manifestDeclaresReceiveBootCompletedAndPlayCompliantForegroundService() {
         val pkgInfo = context.packageManager.getPackageInfo(
             context.packageName,
-            PackageManager.GET_PERMISSIONS
+            PackageManager.GET_PERMISSIONS or PackageManager.GET_SERVICES
         )
         val permissions = pkgInfo.requestedPermissions?.toList().orEmpty()
         assertTrue(permissions.contains(Manifest.permission.RECEIVE_BOOT_COMPLETED))
+        assertTrue(permissions.contains(Manifest.permission.FOREGROUND_SERVICE))
+        assertTrue(permissions.contains(Manifest.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING))
+        assertFalse(permissions.contains(Manifest.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS))
+
+        val bgServiceInfo = pkgInfo.services?.firstOrNull {
+            it.name == SatBackgroundSyncService::class.java.name
+        }
+        assertNotNull(bgServiceInfo)
+        assertFalse(bgServiceInfo!!.exported)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            assertEquals(
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING,
+                bgServiceInfo.foregroundServiceType
+            )
+        }
+    }
+
+    @Test
+    fun backgroundServiceNotificationChannelAndTogglePersistCleanly() {
+        val bgChannel = notificationManager.getNotificationChannel(
+            AppNotificationManager.CHANNEL_BACKGROUND_SERVICE_ID
+        )
+        assertNotNull(bgChannel)
+        assertEquals(NotificationManager.IMPORTANCE_LOW, bgChannel?.importance)
+
+        val bgNotification = appNotificationManager.buildBackgroundServiceNotification()
+        assertEquals(
+            "SAT Messenger Background Sync Active",
+            bgNotification.extras.getString(Notification.EXTRA_TITLE)
+        )
+
+        assertTrue(NotificationSyncPrefs.isBackgroundRunningEnabled(context))
+        NotificationSyncPrefs.setBackgroundRunningEnabled(context, false)
+        assertFalse(NotificationSyncPrefs.isBackgroundRunningEnabled(context))
+        NotificationSyncPrefs.setBackgroundRunningEnabled(context, true)
+        assertTrue(NotificationSyncPrefs.isBackgroundRunningEnabled(context))
     }
 }

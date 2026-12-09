@@ -9,6 +9,7 @@ import coil.decode.ImageDecoderDecoder
 import com.example.notifications.AppNotificationManager
 import com.example.notifications.BackgroundNotificationScheduler
 import com.example.notifications.NotificationSyncPrefs
+import com.example.notifications.SatBackgroundSyncService
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 
@@ -21,13 +22,18 @@ class SatMessengerApplication : Application(), ImageLoaderFactory {
             NotificationSyncPrefs.setLastSignedInUserId(this, authUid)
         }
         val activeUid = authUid ?: NotificationSyncPrefs.getLastSignedInUserId(this)
-        if (!activeUid.isNullOrBlank() && NotificationSyncPrefs.isSystemNotificationsEnabled(this)) {
-            BackgroundNotificationScheduler.schedulePeriodicSync(this)
-            val savedToken = NotificationSyncPrefs.getSavedFcmToken(this)
-            if (!savedToken.isNullOrBlank() &&
-                !NotificationSyncPrefs.isFcmTokenSynced(this, activeUid, savedToken)
-            ) {
-                BackgroundNotificationScheduler.enqueueTokenSync(this, savedToken)
+        if (!activeUid.isNullOrBlank()) {
+            if (NotificationSyncPrefs.isSystemNotificationsEnabled(this)) {
+                BackgroundNotificationScheduler.schedulePeriodicSync(this)
+                val savedToken = NotificationSyncPrefs.getSavedFcmToken(this)
+                if (!savedToken.isNullOrBlank() &&
+                    !NotificationSyncPrefs.isFcmTokenSynced(this, activeUid, savedToken)
+                ) {
+                    BackgroundNotificationScheduler.enqueueTokenSync(this, savedToken)
+                }
+            }
+            if (NotificationSyncPrefs.isBackgroundRunningEnabled(this)) {
+                SatBackgroundSyncService.startIfAllowed(this)
             }
         }
     }

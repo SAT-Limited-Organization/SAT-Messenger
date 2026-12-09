@@ -15,6 +15,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -33,10 +35,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.Info
@@ -46,6 +50,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Message
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PhotoCamera
@@ -113,7 +118,7 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ChatDetailsScreen(
     chat: Chat,
@@ -131,9 +136,12 @@ fun ChatDetailsScreen(
     onShareGroupInvite: (() -> Unit)? = null,
     onToggleGroupAdmin: ((targetUserId: String, makeAdmin: Boolean) -> Unit)? = null,
     onUpdateGroupIcon: ((String?) -> Unit)? = null,
+    onUpdateGroupSettings: ((name: String, description: String?) -> Unit)? = null,
     onStartVoiceCall: (() -> Unit)? = null,
     onStartVideoCall: (() -> Unit)? = null,
     onSearchMessages: (() -> Unit)? = null,
+    onOpenChatTheme: (() -> Unit)? = null,
+    initialOpenGroupSettings: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
@@ -142,8 +150,12 @@ fun ChatDetailsScreen(
     val isGroup = chat.type == "group"
     val callerCanManageAdmins = isGroup &&
         (chat.createdBy == currentUserId || chat.adminIds.contains(currentUserId))
+    val isLegacyAdminFallback = isGroup &&
+        chat.adminIds.isEmpty() && chat.createdBy.isBlank() && chat.memberIds.contains(currentUserId)
     val canEditGroupIcon = isGroup && onUpdateGroupIcon != null &&
-        (callerCanManageAdmins || (chat.adminIds.isEmpty() && chat.createdBy.isBlank() && chat.memberIds.contains(currentUserId)))
+        (callerCanManageAdmins || isLegacyAdminFallback)
+    val canEditGroupSettings = isGroup && onUpdateGroupSettings != null &&
+        (callerCanManageAdmins || isLegacyAdminFallback)
 
     var isProcessingGroupIcon by remember { mutableStateOf(false) }
     val groupIconPickerLauncher = rememberLauncherForActivityResult(
@@ -169,10 +181,17 @@ fun ChatDetailsScreen(
         }
     }
 
-    val otherMemberId = chat.memberIds.firstOrNull { it != currentUserId }
+    val isSelfChat = !isGroup && chat.memberIds.isNotEmpty() && chat.memberIds.all { it == currentUserId }
+    val otherMemberId = if (isSelfChat) currentUserId else chat.memberIds.firstOrNull { it != currentUserId }
     val otherUser = directoryUsers.firstOrNull { it.userId == otherMemberId }
 
     val otherNameOrUsername = when {
+        isSelfChat -> {
+            val selfBase = otherUser?.displayName?.takeIf { it.isNotBlank() }
+                ?: chat.participantNames[currentUserId]?.takeIf { it.isNotBlank() }
+                ?: "You"
+            if (selfBase.endsWith("(You)")) selfBase else "$selfBase (You)"
+        }
         otherUser != null && otherUser.displayName.isNotBlank() -> otherUser.displayName
         otherUser != null && otherUser.email.isNotBlank() -> otherUser.email.substringBefore("@")
         !otherMemberId.isNullOrBlank() && !chat.participantNames[otherMemberId].isNullOrBlank() -> chat.participantNames[otherMemberId]!!
@@ -195,6 +214,11 @@ fun ChatDetailsScreen(
     var showClearConfirm by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showAddMembersDialog by remember { mutableStateOf(false) }
+    var showEditGroupSettingsDialog by remember(chat.id, initialOpenGroupSettings) {
+        mutableStateOf(initialOpenGroupSettings && canEditGroupSettings)
+    }
+    var editedGroupName by remember(chat.id, chat.name) { mutableStateOf(chat.name.orEmpty()) }
+    var editedGroupDesc by remember(chat.id, chat.description) { mutableStateOf(chat.description.orEmpty()) }
     var addMembersQuery by remember { mutableStateOf("") }
     val selectedNewMemberIds = remember { mutableStateListOf<String>() }
 
@@ -218,6 +242,7 @@ fun ChatDetailsScreen(
         }
     }
 
+    Box(modifier = modifier.fillMaxSize()) {
     Scaffold(
         topBar = {
             TopAppBar(
@@ -249,7 +274,7 @@ fun ChatDetailsScreen(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
             )
         },
-        modifier = modifier
+        modifier = Modifier.fillMaxSize()
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier
@@ -359,45 +384,68 @@ fun ChatDetailsScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = Color.White.copy(alpha = 0.75f)
                             )
-                            if (canEditGroupIcon) {
+                            if (canEditGroupIcon || canEditGroupSettings) {
                                 Spacer(modifier = Modifier.height(10.dp))
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            groupIconPickerLauncher.launch(
-                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                            )
-                                        },
-                                        enabled = !isProcessingGroupIcon,
-                                        shape = RoundedCornerShape(20.dp),
-                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = SatTeal),
-                                        modifier = Modifier.testTag("group_change_icon_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.PhotoCamera,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(if (isProcessingGroupIcon) "Updating..." else "Change Group Icon")
-                                    }
-                                    if (!chat.iconUrl.isNullOrBlank()) {
-                                        TextButton(
-                                            onClick = { onUpdateGroupIcon?.invoke(null) },
-                                            enabled = !isProcessingGroupIcon,
-                                            modifier = Modifier.testTag("group_remove_icon_button")
+                                    if (canEditGroupSettings) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                editedGroupName = chat.name.orEmpty()
+                                                editedGroupDesc = chat.description.orEmpty()
+                                                showEditGroupSettingsDialog = true
+                                            },
+                                            shape = RoundedCornerShape(20.dp),
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = SatElectricBlue),
+                                            modifier = Modifier.testTag("group_edit_settings_button")
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Default.DeleteOutline,
+                                                imageVector = Icons.Default.Edit,
                                                 contentDescription = null,
-                                                tint = SatErrorRed,
                                                 modifier = Modifier.size(16.dp)
                                             )
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text("Remove Icon", color = SatErrorRed)
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Edit Settings")
+                                        }
+                                    }
+                                    if (canEditGroupIcon) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                groupIconPickerLauncher.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                )
+                                            },
+                                            enabled = !isProcessingGroupIcon,
+                                            shape = RoundedCornerShape(20.dp),
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = SatTeal),
+                                            modifier = Modifier.testTag("group_change_icon_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.PhotoCamera,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(if (isProcessingGroupIcon) "Updating..." else "Change Group Icon")
+                                        }
+                                        if (!chat.iconUrl.isNullOrBlank()) {
+                                            TextButton(
+                                                onClick = { onUpdateGroupIcon?.invoke(null) },
+                                                enabled = !isProcessingGroupIcon,
+                                                modifier = Modifier.testTag("group_remove_icon_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.DeleteOutline,
+                                                    contentDescription = null,
+                                                    tint = SatErrorRed,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text("Remove Icon", color = SatErrorRed)
+                                            }
                                         }
                                     }
                                 }
@@ -934,6 +982,30 @@ fun ChatDetailsScreen(
                             Switch(checked = isMuted, onCheckedChange = { isMuted = it })
                         }
 
+                        if (onOpenChatTheme != null) {
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.15f))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onOpenChatTheme() }
+                                    .padding(vertical = 6.dp)
+                                    .testTag("details_chat_theme_button")
+                            ) {
+                                Icon(imageVector = Icons.Default.Palette, contentDescription = null, tint = SatElectricBlue)
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(text = "Chat Theme & Wallpaper", fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        text = "Customize bubbles, wallpapers, AI themes & message animations",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+
                         HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.15f))
 
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -1104,11 +1176,39 @@ fun ChatDetailsScreen(
                             (u.phoneNumber?.contains(q, ignoreCase = true) == true)
                     }
             }
-            AlertDialog(
-                onDismissRequest = { showAddMembersDialog = false },
-                title = { Text("Add Participants") },
-                text = {
-                    Column(modifier = Modifier.fillMaxWidth()) {
+            BackHandler { showAddMembersDialog = false }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .clickable { showAddMembersDialog = false }
+                    .padding(20.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 8.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = false, onClick = {})
+                ) {
+                    Column(modifier = Modifier.padding(20.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Add Participants",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            IconButton(onClick = { showAddMembersDialog = false }) {
+                                Icon(imageVector = Icons.Default.Close, contentDescription = "Close")
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
                         OutlinedTextField(
                             value = addMembersQuery,
                             onValueChange = { addMembersQuery = it },
@@ -1182,28 +1282,162 @@ fun ChatDetailsScreen(
                                 }
                             }
                         }
-                    }
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            val ids = selectedNewMemberIds.toList()
-                            showAddMembersDialog = false
-                            if (ids.isNotEmpty()) {
-                                onAddGroupMembers(ids)
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            TextButton(
+                                onClick = { showAddMembersDialog = false },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Cancel")
                             }
-                        },
-                        enabled = selectedNewMemberIds.isNotEmpty()
-                    ) {
-                        Text("Add (${selectedNewMemberIds.size})")
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showAddMembersDialog = false }) {
-                        Text("Cancel")
+                            Button(
+                                onClick = {
+                                    val ids = selectedNewMemberIds.toList()
+                                    showAddMembersDialog = false
+                                    if (ids.isNotEmpty()) {
+                                        onAddGroupMembers(ids)
+                                    }
+                                },
+                                enabled = selectedNewMemberIds.isNotEmpty(),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Add (${selectedNewMemberIds.size})")
+                            }
+                        }
                     }
                 }
-            )
+            }
+        }
+    }
+
+        if (showEditGroupSettingsDialog && canEditGroupSettings) {
+            BackHandler { showEditGroupSettingsDialog = false }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .clickable { showEditGroupSettingsDialog = false }
+                    .padding(20.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 8.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = false, onClick = {})
+                ) {
+                    Column(modifier = Modifier.padding(20.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Edit Group Settings",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            IconButton(onClick = { showEditGroupSettingsDialog = false }) {
+                                Icon(imageVector = Icons.Default.Close, contentDescription = "Close")
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(12.dp))
+                        OutlinedTextField(
+                            value = editedGroupName,
+                            onValueChange = { editedGroupName = it },
+                            label = { Text("Group Name") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("group_settings_name_input")
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = editedGroupDesc,
+                            onValueChange = { editedGroupDesc = it },
+                            label = { Text("Group Topic & Charter") },
+                            maxLines = 4,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("group_settings_description_input")
+                        )
+                        if (canEditGroupIcon) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        groupIconPickerLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                    enabled = !isProcessingGroupIcon,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(imageVector = Icons.Default.PhotoCamera, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(if (isProcessingGroupIcon) "Updating..." else "Change Icon")
+                                }
+                                if (onShareGroupInvite != null) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            showEditGroupSettingsDialog = false
+                                            onShareGroupInvite()
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(imageVector = Icons.Default.Link, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Invite Link")
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            TextButton(
+                                onClick = { showEditGroupSettingsDialog = false },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Cancel")
+                            }
+                            Button(
+                                onClick = {
+                                    val cleanName = editedGroupName.trim()
+                                    if (cleanName.isNotBlank()) {
+                                        onUpdateGroupSettings?.invoke(
+                                            cleanName,
+                                            editedGroupDesc.trim().ifBlank { null }
+                                        )
+                                        showEditGroupSettingsDialog = false
+                                    }
+                                },
+                                enabled = editedGroupName.trim().isNotBlank(),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("group_settings_save_button")
+                            ) {
+                                Text("Save Settings")
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

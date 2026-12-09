@@ -12,7 +12,7 @@
 <img width="665" height="568" alt="Screenshot_20261127-190921_1" src="https://github.com/user-attachments/assets/08e382ef-0be5-4378-b19b-3a0c2d9304ed" />
 
 
-> **GitHub Pages Documentation:** Browse the full documentation, downloadable packages, searchable web User Manual ([`docs/manual.html`](docs/manual.html)), and [Privacy Policy](docs/privacy.html) in [`docs/`](docs/index.html) (enable **Settings → Pages → Deploy from a branch → `/docs`** to publish at `https://sat-limited-organization.github.io/SAT-Messenger/`).
+> **GitHub Pages Documentation:** Browse the full documentation, downloadable packages, searchable web User Manual ([`docs/manual.html`](docs/manual.html)), interactive **Video Tutorials** ([`docs/tutorials.html`](docs/tutorials.html)), and [Privacy Policy](docs/privacy.html) in [`docs/`](docs/index.html) (enable **Settings → Pages → Deploy from a branch → `/docs`** to publish at `https://sat-limited-organization.github.io/SAT-Messenger/`).
 
 ---
 
@@ -88,7 +88,22 @@ gradle :app:assembleRelease :app:bundleRelease
 
 ### Authentication & Onboarding
 - **Google Identity Sign-In:** Authenticate securely with **Google** (Jetpack `CredentialManager` + Firebase Auth) with automatic Cloud Firestore profile provisioning.
-- **Pre-Auth & In-App Manual:** A synchronized **App Manual & User Guide** is available directly on the Sign-In / Registration screen as well as inside the authenticated app, searchable by feature and category.
+- **Pre-Auth & In-App Manual + Video Tutorials:** A synchronized **App Manual & User Guide** and **6 Offline Video Tutorials** (with chapter jumps, speed controls, and interactive playback) are available directly on the Sign-In screen, Chats menu, App Manual, and Profile & Settings, as well as on [`docs/tutorials.html`](docs/tutorials.html).
+
+### Video Tutorials (Repository & In-App)
+
+Watch interactive MP4 walkthroughs in the repository ([`docs/tutorials.html`](docs/tutorials.html)) or offline inside the Android app (`VideoTutorialsScreen`):
+
+| # | Video Guide | Repository MP4 File | Topics Covered |
+| :--- | :--- | :--- | :--- |
+| 1 | **Getting Started, Sign-In & Navigation** | [`docs/tutorials/01_getting_started_and_navigation.mp4`](docs/tutorials/01_getting_started_and_navigation.mp4) | Google Sign-In, 6-tab navigation, quick AI search, Help & Tutorials |
+| 2 | **Chats, SAT Limited AI & Chat Themes** | [`docs/tutorials/02_chats_ai_and_customization.mp4`](docs/tutorials/02_chats_ai_and_customization.mp4) | `+` Select contact, SAT AI modes & Google Search, Chat Themes & animations |
+| 3 | **Groups, Communities, Admins & Invite Links** | [`docs/tutorials/03_groups_communities_and_invites.mp4`](docs/tutorials/03_groups_communities_and_invites.mp4) | Group rooms, admin settings & promotion, communities, invite links |
+| 4 | **Voice/Video Calls, Stickers & Voice Notes** | [`docs/tutorials/04_calls_voice_and_media.mp4`](docs/tutorials/04_calls_voice_and_media.mp4) | 1:1/Group/Community calls, animated stickers, WhatsApp Sticker Vault, voice clips |
+| 5 | **Contacts Sync, Live Status & Background Alerts** | [`docs/tutorials/05_contacts_status_and_notifications.mp4`](docs/tutorials/05_contacts_status_and_notifications.mp4) | Device contacts matching, live availability, 24h status, background alerts |
+| 6 | **Channels, Privacy Controls & App Updates** | [`docs/tutorials/06_channels_privacy_and_updates.mp4`](docs/tutorials/06_channels_privacy_and_updates.mp4) | Broadcast channels, Read Receipts & Last Seen, search/pins, updates |
+
+> Regenerate tutorial videos anytime with `python3 scripts/generate_tutorial_videos.py`.
 
 ### Contacts, Find Friends & Real-Time Availability
 - **Firestore-Synced Contact Directory & Find Friends:** Syncs registered user profiles in real time under `users/{userId}` and correlates device phone contacts (`ContactsContract`) by email or phone number to surface registered friends on your device.
@@ -125,9 +140,11 @@ The app follows **MVVM** + **Clean Repository Architecture** with reactive Kotli
 ```text
 ├── .github/workflows/
 │   └── release-apk.yml               # Automated Android APK/AAB + Windows EXE publisher
-├── docs/                             # GitHub Pages static site & web User Manual
+├── docs/                             # GitHub Pages static site, Video Tutorials & web User Manual
 │   ├── index.html                    # Landing page, downloads & full app docs
-│   ├── manual.html                   # Interactive searchable web User Manual (25 guides)
+│   ├── manual.html                   # Interactive searchable web User Manual (26 guides)
+│   ├── tutorials.html                # Interactive Video Tutorials gallery & chapter jumps
+│   ├── tutorials/                    # 6 HD MP4 tutorial videos & poster thumbnails
 │   ├── architecture.html             # Architecture, Firestore schema & CI/CD docs
 │   ├── privacy.html                  # Privacy Policy (data usage, security, user rights)
 │   └── README.md                     # Markdown documentation index

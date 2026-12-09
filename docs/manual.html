@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>App Manual &amp; User Guide — SAT Messenger</title>
-  <meta name="description" content="Searchable web User Manual for SAT Messenger covering Google Sign-In, Contacts Sync, SAT Limited AI, Voice Clips, Admin Promotion, Media Sharing, Privacy, and Downloads." />
+  <meta name="description" content="Searchable web User Manual for SAT Messenger covering Google Sign-In, Contacts Sync, SAT Limited AI, Voice Clips, Admin Permissions, Background Running, Media Sharing, Privacy, and Downloads." />
   <link rel="icon" type="image/jpeg" href="assets/sat-messenger-logo.jpg" />
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -19,6 +19,7 @@
       <div class="nav-links">
         <a href="index.html">Overview &amp; Downloads</a>
         <a href="manual.html" class="active">User Manual</a>
+        <a href="tutorials.html">Video Tutorials</a>
         <a href="architecture.html">Architecture &amp; CI/CD</a>
         <a href="https://github.com/SAT-Limited-Organization/SAT-Messenger" target="_blank" rel="noopener noreferrer">GitHub Repo</a>
       </div>
@@ -35,8 +36,9 @@
           Search by keyword or filter by category below.
         </p>
         <div class="badge-row">
-          <span class="pill teal">25 Feature Guides</span>
+          <span class="pill teal">26 Feature Guides</span>
           <span class="pill blue">Synced with App v5.2.07.11.2026.14.5.9 (Build 6)</span>
+          <a class="pill green" href="tutorials.html">Watch 6 Video Tutorials &rarr;</a>
         </div>
       </div>
     </section>
@@ -47,7 +49,7 @@
           id="manualSearch"
           class="search-input"
           type="search"
-          placeholder="Search manual (e.g. Google, SAT Limited AI, Admin Promotion, Voice, Obtainium, Invite)..."
+          placeholder="Search manual (e.g. Google, SAT Limited AI, Admin Permissions, Background Running, Voice, Invite)..."
           aria-label="Search SAT Messenger manual"
         />
         <div id="categoryChips" class="chip-row" role="tablist" aria-label="Manual categories"></div>
@@ -63,6 +65,7 @@
   <footer class="site-footer">
     <p>
       <strong>SAT Messenger</strong> · <a href="index.html">Overview &amp; Downloads</a> ·
+      <a href="tutorials.html">Video Tutorials</a> ·
       <a href="architecture.html">Architecture &amp; CI/CD</a> ·
       <a href="privacy.html">Privacy Policy</a>
     </p>
@@ -99,11 +102,11 @@
       {
         category: "Direct Chats",
         badge: "Direct",
-        title: "1-on-1 Messaging & Emoji Reactions",
-        summary: "Communicate privately in real time with colleagues and friends using replies and emoji reactions.",
+        title: "1-on-1 Messaging, Select Contact & Self-Chat",
+        summary: "Start conversations cleanly from the stacked '+' Select contact sheet, including Message yourself (You) and emoji reactions.",
         steps: [
-          "Tap the '+' (New Message) floating button or pick someone from the Contacts tab to start a 1-on-1 chat.",
-          "Chats display each contact's real name or @username handle rather than generic placeholders.",
+          "Tap the emerald '+' (New Message) button at the bottom-right of Chats to open the full-screen 'Select contact' picker, or use the top 'Ask SAT Limited AI or Search' bar.",
+          "Choose any registered user on SAT Messenger, tap your own '(You) Message yourself' row for private notes, or use 'New Group', 'New contact', 'New community', or 'Join via invite link'.",
           "Long-press any message bubble to add an emoji reaction (👍, ❤️, 😂, 😮, 😢, 🙏, 🔥, 🎉, 👏, 🚀) or tap '+' for the extended emoji grid.",
           "Long-press a message to Reply with a quoted snippet, Copy text, or Delete for everyone."
         ],
@@ -154,15 +157,15 @@
       {
         category: "Group Rooms",
         badge: "Collaborative",
-        title: "Group Chat Rooms",
-        summary: "Create flexible group rooms (solo or with colleagues), add participants anytime, host group calls, and share invite links.",
+        title: "Group Chat Rooms & Admin Settings",
+        summary: "Create flexible group rooms, edit room name/charter/icon as an admin, add participants, host group calls, and share invite links.",
         steps: [
-          "Tap the '+' button on the Chats screen and switch to the 'New Group' tab.",
-          "Enter a room name, optional charter/description, optional group icon, and select 0 or more initial colleagues/friends, then tap 'Create Group'.",
-          "Tap the room header to open Group Info and tap 'Add Participants' anytime to invite additional colleagues into the room.",
+          "Tap the '+' button on Chats to open Select contact, then tap 'New Group'.",
+          "Enter a room name, optional charter/description, optional group icon, and select 0 or more initial colleagues, then tap 'Create Group'.",
+          "Tap the room header to open Group Info: Group Admins see 'Edit Settings' and 'Change Group Icon' to rename the room, update its Topic & Charter, or swap its icon, plus 'Add Participants' anytime.",
           "Use the Phone or Video buttons in the group chat header to start a Group Voice Call or Group Video Call."
         ],
-        tip: "Incoming group messages show the sender's name and handle above each bubble for clarity."
+        tip: "Only the group creator or promoted Group Admins can edit room settings, icons, or admin roles (enforced in Cloud Firestore rules)."
       },
       {
         category: "Invite Links",
@@ -193,13 +196,13 @@
       {
         category: "Communities",
         badge: "Enterprise",
-        title: "Communities & Subgroup Hubs",
-        summary: "Organize departmental subgroup rooms and an announcements hub under one community with community-wide voice & video calling.",
+        title: "Communities, Subgroups & Settings",
+        summary: "Organize departmental subgroup rooms and an announcements hub under one community with admin settings and community-wide calling.",
         steps: [
-          "Tap the 'Communities' tab on the bottom navigation bar and tap the '+' / Community button to create a hub with subgroup rooms.",
+          "Tap 'Communities' on the bottom bar (or '+' > 'New community' from Chats) to start a community hub with subgroup rooms.",
+          "Community Admins see the Settings gear icon and Camera icon on the community card to edit Community Name, Description, Icon, or Manage Admins.",
           "Admins can tap 'Add Subgroup' on any community card to create and link new subgroup rooms at any time.",
-          "Tap '📢 Announcements' to broadcast team-wide notices, or tap Voice Call / Video Call on the community card to start a Community Call.",
-          "Share a Community invite link so new members automatically sync into the Community, its Announcements hub, and linked subgroups."
+          "Tap '📢 Announcements' to broadcast team-wide notices, or tap Voice Call / Video Call on the community card to start a Community Call."
         ],
         tip: "When a Community Voice or Video Call is active, any member can tap 'Join Call' right from the community card."
       },
@@ -207,9 +210,9 @@
         category: "SAT Limited AI",
         badge: "AI + App Check",
         title: "SAT Limited AI Assistant",
-        summary: "Chat with SAT Limited AI using Smart, Fast, or Reasoning modes, live Google Search grounding, photo Q&A, and built-in App Check diagnostics.",
+        summary: "Launch SAT Limited AI from the stacked AI button above '+' or the search bar for Smart, Fast, or Reasoning modes, web grounding, and photo Q&A.",
         steps: [
-          "Tap the pinned 'SAT Limited AI' card on the Chats tab or the sparkle icon in the Chats top bar.",
+          "Tap the floating SAT Limited AI button stacked directly above '+' on Chats, or tap 'AI' inside the 'Ask SAT Limited AI or Search' bar.",
           "Choose a response mode: Smart (gemini-3.8-flash), Fast (gemini-3.5-flash-lite), or Reasoning (gemini-4-argon).",
           "Toggle 'Google Search' to ground answers with live web queries and clickable source citation links, or attach a photo for visual analysis.",
           "If an error banner appears (e.g. 'App Check verification failed / Firebase App Check token is invalid'), ensure Google Play Services is enabled and updated, verify automatic Date & Time is turned on, install the latest registered build (v5.2.07.11.2026.14.5.9), and tap 'Retry'."
@@ -219,14 +222,14 @@
       {
         category: "Admin Controls",
         badge: "Governance",
-        title: "Admin Promotion in Groups, Channels & Communities",
-        summary: "Promote trusted members to Admins or dismiss admin privileges in Group Rooms, Channels, and Communities.",
+        title: "Admin Permissions in Groups, Channels & Communities",
+        summary: "Promote trusted members to Admins and control who can edit Group Room, Channel, and Community settings.",
         steps: [
-          "Group Rooms: Open Group Info or tap the Participants icon in the chat header, then tap 'Make Admin' or 'Dismiss' next to any non-creator member.",
-          "Channels: Open a channel as an admin and tap the Admin shield icon in the top bar (or Channel Settings > Manage Channel Admins).",
-          "Communities: Tap the Admin shield icon on any community card in the Communities tab to manage Community Admins."
+          "Group Rooms: Open Group Info or tap the Participants icon in the chat header to 'Make Admin' or 'Dismiss'. Only Admins see and can use 'Edit Settings' (name, topic/charter) and 'Change Group Icon'.",
+          "Channels: Open a channel as an admin and tap the Admin shield or Settings icon in the top bar to edit channel rules or promote admins.",
+          "Communities: Admins see the Settings gear and Icon buttons on the community card to edit Community Name, Description, Icon, Add Subgroup, or Manage Community Admins."
         ],
-        tip: "Creators remain protected from demotion, and Cloud Firestore security rules verify admin privileges server-side."
+        tip: "Creators remain protected from demotion, and Cloud Firestore security rules enforce admin permissions server-side."
       },
       {
         category: "Status & Updates",
@@ -276,16 +279,16 @@
       },
       {
         category: "Notifications & Badges",
-        badge: "FCM + WorkManager",
-        title: "Phone Notification Center, FCM & Background Sync",
-        summary: "Receive incoming messages, calls, and friend request alerts in your Notification Center—even when the app process is closed.",
+        badge: "Live + FCM",
+        title: "Phone Notification Center, FCM & Background Running",
+        summary: "Keep SAT Messenger running in the background with real-time foreground sync, FCM push alerts, and WorkManager catch-up even when minimized or closed.",
         steps: [
           "Allow notification permission when prompted (or enable it from the Chats banner or Profile > Notification Center).",
-          "Firebase Cloud Messaging (FCM) paired with Jetpack WorkManager background sync delivers direct/group messages, calls, and friend requests even after swiping the app away or rebooting.",
-          "Open Profile & Settings > Notification Center to inspect your active FCM token status, tap Refresh FCM Token, or send a Test Notification.",
-          "Tapping any notification opens the exact conversation, incoming call, or Contacts Requests tab directly."
+          "Open Profile & Settings > Notification Center and keep 'Run in Background' enabled so SAT Messenger stays connected in real time via a quiet Foreground Connection Service paired with FCM and WorkManager.",
+          "Tap 'Battery Settings' in Profile & Settings if your phone's battery saver pauses background alerts so you can allow unrestricted background usage.",
+          "Use 'Sync FCM' or 'Send Test Notification' anytime to verify your device push token and Notification Center alerts."
         ],
-        tip: "Unread counts appear on each chat row and as a green badge on the Chats navigation tab."
+        tip: "Tap 'Pause' directly on the background sync notification or toggle 'Run in Background' off anytime; unread counts update live and deep-link straight into the conversation or call."
       },
       {
         category: "Search & Details",
@@ -360,6 +363,18 @@
           "Check your currently installed version (v5.2.07.11.2026.14.5.9, Build 6) or tap 'Check for Updates' anytime inside Profile & Settings > App Updates."
         ],
         tip: "Keep the same signing keystore across upgrades so Android installs updates cleanly without uninstalling existing local data."
+      },
+      {
+        category: "Video Tutorials",
+        badge: "6 Videos",
+        title: "Offline Video Tutorials & Walkthroughs",
+        summary: "Watch step-by-step video walkthroughs for Sign-In, SAT Limited AI, Chat Themes, Groups & Admins, Calling, Stickers & Privacy inside the app or on docs/tutorials.html.",
+        steps: [
+          "Open 'Watch Video Tutorials' on the Sign-In screen, inside the App Manual, from Chats ⋮ > Video Tutorials, or in Profile & Settings.",
+          "Select any of the 6 offline MP4 guides (Getting Started, AI & Themes, Groups & Admins, Calls & Stickers, Contacts & Alerts, Channels & Privacy).",
+          "Tap chapter jump pills (0:00, 0:04, 0:08, 0:12) to seek directly to a step, adjust 1.0x/1.25x/1.5x speed, or browse all MP4 files in docs/tutorials/."
+        ],
+        tip: "All 6 tutorial videos are bundled offline in app/src/main/res/raw/ and published in docs/tutorials/."
       }
     ];
 

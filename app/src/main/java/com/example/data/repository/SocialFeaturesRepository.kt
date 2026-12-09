@@ -664,4 +664,58 @@ class SocialFeaturesRepository(private val db: FirebaseFirestore) {
             Result.failure(e)
         }
     }
+
+    suspend fun updateCommunitySettings(
+        communityId: String,
+        name: String,
+        description: String?
+    ): Result<Unit> {
+        val uid = requireUserId()
+        val cleanName = name.trim().take(100)
+        if (cleanName.isBlank()) {
+            return Result.failure(IllegalArgumentException("Community name cannot be empty."))
+        }
+        val cleanDesc = description?.trim()?.takeIf { it.isNotBlank() }?.take(500)
+        val path = "communities/$communityId"
+        return try {
+            val docRef = db.collection("communities").document(communityId)
+            val snapshot = docRef.get().await()
+            if (!snapshot.exists()) {
+                return Result.failure(IllegalArgumentException("Community not found."))
+            }
+            val creatorId = snapshot.getString("creatorId").orEmpty()
+            val adminIds = (snapshot.get("adminIds") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+            if (uid != creatorId && !adminIds.contains(uid)) {
+                return Result.failure(IllegalStateException("Only community admins can update community settings."))
+            }
+            docRef.update(
+                mapOf(
+                    "name" to cleanName,
+                    "description" to (cleanDesc ?: FieldValue.delete()),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            val inviteCode = snapshot.getString("inviteCode")
+            if (!inviteCode.isNullOrBlank()) {
+                runCatching {
+                    val inviteUpdates = mutableMapOf<String, Any>(
+                        "targetName" to cleanName.take(120)
+                    )
+                    if (cleanDesc != null) {
+                        inviteUpdates["targetDescription"] = cleanDesc
+                    } else {
+                        inviteUpdates["targetDescription"] = FieldValue.delete()
+                    }
+                    db.collection("invites").document(inviteCode).update(inviteUpdates).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
 }
