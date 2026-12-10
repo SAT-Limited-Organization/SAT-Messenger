@@ -75,7 +75,7 @@ def find_bundled_file(*relative_candidates: str) -> str | None:
     return None
 
 
-def read_app_version(fallback: str = "5.2.07.11.2026.14.5.9") -> str:
+def read_app_version(fallback: str = "5.2.07.11.2026.14.5.10") -> str:
     gradle_path = find_bundled_file("app/build.gradle.kts", "build.gradle.kts")
     if gradle_path:
         try:

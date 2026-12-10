@@ -37,7 +37,7 @@ class WindowsAppUnitTests(unittest.TestCase):
         self.assertEqual(cfg.database_id, "ai-studio-android-satmesse-2423b8c9-1094-4512-95d3-2d86ce7471be")
         self.assertTrue(len(cfg.api_key) > 10)
         ver = read_app_version()
-        self.assertEqual(ver, "5.2.07.11.2026.14.5.9")
+        self.assertEqual(ver, "5.2.07.11.2026.14.5.10")
 
     def test_firestore_codec_roundtrip(self) -> None:
         raw = {
