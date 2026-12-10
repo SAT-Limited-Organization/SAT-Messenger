@@ -115,4 +115,10 @@
     <string name="video_tutorials_subtitle">6 offline step-by-step video walkthroughs for every SAT Messenger feature</string>
     <string name="video_tutorials_menu_label">Video Tutorials</string>
     <string name="profile_video_tutorials_button">Watch Video Tutorials</string>
+    <string name="terms_screen_title">Terms of App Service</string>
+    <string name="terms_screen_subtitle">SAT Limited Service Agreement &amp; Usage Rules</string>
+    <string name="terms_menu_label">Terms of App Service</string>
+    <string name="terms_profile_button">Terms of App Service</string>
+    <string name="terms_signin_notice">By signing in, you agree to the SAT Messenger Terms of App Service.</string>
+    <string name="terms_signin_action">Read Terms of App Service</string>
 </resources>

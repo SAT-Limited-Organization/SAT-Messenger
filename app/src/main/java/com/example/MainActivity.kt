@@ -85,6 +85,7 @@ import com.example.ui.screens.dialogs.NewChatDialog
 import com.example.ui.screens.dialogs.ReportDialog
 import com.example.ui.screens.dialogs.ShareInviteLinkDialog
 import com.example.data.repository.AppUpdateUiState
+import com.example.ui.screens.legal.TermsOfServiceScreen
 import com.example.ui.screens.manual.AppManualScreen
 import com.example.ui.screens.manual.VideoTutorialsScreen
 import com.example.ui.screens.profile.ProfileScreen
@@ -256,6 +257,7 @@ class MainActivity : ComponentActivity() {
                 var notificationBannerDismissed by remember { mutableStateOf(false) }
                 var showPreAuthManual by remember { mutableStateOf(false) }
                 var showPreAuthVideoTutorials by remember { mutableStateOf(false) }
+                var showPreAuthTerms by remember { mutableStateOf(false) }
                 var requestedOpenCreateCommunity by remember { mutableStateOf(false) }
 
                 val openAppNotificationSettings: () -> Unit = {
@@ -633,6 +635,7 @@ class MainActivity : ComponentActivity() {
                     if (authState is AuthUiState.Authenticated) {
                         showPreAuthManual = false
                         showPreAuthVideoTutorials = false
+                        showPreAuthTerms = false
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                             !hasNotificationPermission &&
                             !notificationPrefs.getBoolean("asked_post_notifications", false)
@@ -873,6 +876,9 @@ class MainActivity : ComponentActivity() {
                                         },
                                         onOpenVideoTutorials = {
                                             viewModel.openVideoTutorials(ScreenState.CHATS)
+                                        },
+                                        onOpenTermsOfService = {
+                                            viewModel.openTermsOfService(ScreenState.CHATS)
                                         }
                                     )
                                 }
@@ -1068,6 +1074,9 @@ class MainActivity : ComponentActivity() {
                                          },
                                          onOpenVideoTutorials = {
                                              viewModel.openVideoTutorials(ScreenState.PROFILE)
+                                         },
+                                         onOpenTermsOfService = {
+                                             viewModel.openTermsOfService(ScreenState.PROFILE)
                                          }
                                      )
                                  }
@@ -1077,6 +1086,9 @@ class MainActivity : ComponentActivity() {
                                         onBack = { viewModel.navigateTo(ScreenState.CHATS) },
                                         onOpenVideoTutorials = {
                                             viewModel.openVideoTutorials(ScreenState.MANUAL)
+                                        },
+                                        onOpenTermsOfService = {
+                                            viewModel.openTermsOfService(ScreenState.MANUAL)
                                         }
                                     )
                                 }
@@ -1084,6 +1096,13 @@ class MainActivity : ComponentActivity() {
                                 ScreenState.VIDEO_TUTORIALS -> {
                                     VideoTutorialsScreen(
                                         onBack = { viewModel.closeVideoTutorials() },
+                                        onOpenManual = { viewModel.navigateTo(ScreenState.MANUAL) }
+                                    )
+                                }
+
+                                ScreenState.TERMS_OF_SERVICE -> {
+                                    TermsOfServiceScreen(
+                                        onBack = { viewModel.closeTermsOfService() },
                                         onOpenManual = { viewModel.navigateTo(ScreenState.MANUAL) }
                                     )
                                 }
@@ -1441,7 +1460,15 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 } else {
-                    if (showPreAuthVideoTutorials) {
+                    if (showPreAuthTerms) {
+                        TermsOfServiceScreen(
+                            onBack = { showPreAuthTerms = false },
+                            onOpenManual = {
+                                showPreAuthTerms = false
+                                showPreAuthManual = true
+                            }
+                        )
+                    } else if (showPreAuthVideoTutorials) {
                         VideoTutorialsScreen(
                             onBack = { showPreAuthVideoTutorials = false },
                             onOpenManual = {
@@ -1455,6 +1482,10 @@ class MainActivity : ComponentActivity() {
                             onOpenVideoTutorials = {
                                 showPreAuthManual = false
                                 showPreAuthVideoTutorials = true
+                            },
+                            onOpenTermsOfService = {
+                                showPreAuthManual = false
+                                showPreAuthTerms = true
                             }
                         )
                     } else {
@@ -1471,6 +1502,9 @@ class MainActivity : ComponentActivity() {
                             },
                             onOpenVideoTutorials = {
                                 showPreAuthVideoTutorials = true
+                            },
+                            onOpenTermsOfService = {
+                                showPreAuthTerms = true
                             }
                         )
                     }

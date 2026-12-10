@@ -93,7 +93,8 @@ enum class ScreenState {
     SAT_AI,
     FIND_FRIENDS,
     CHAT_THEME,
-    VIDEO_TUTORIALS
+    VIDEO_TUTORIALS,
+    TERMS_OF_SERVICE
 }
 
 sealed interface AiChatThemeGenState {
@@ -166,6 +167,7 @@ class MessengerViewModel(
 
     private val _chatThemeReturnScreen = MutableStateFlow(ScreenState.CHATS)
     private val _videoTutorialsReturnScreen = MutableStateFlow(ScreenState.CHATS)
+    private val _termsReturnScreen = MutableStateFlow(ScreenState.CHATS)
 
     private val _aiChatThemeState = MutableStateFlow<AiChatThemeGenState>(AiChatThemeGenState.Idle)
     val aiChatThemeState: StateFlow<AiChatThemeGenState> = _aiChatThemeState.asStateFlow()
@@ -2657,6 +2659,24 @@ class MessengerViewModel(
 
     fun closeVideoTutorials() {
         val returnTarget = _videoTutorialsReturnScreen.value
+        _currentScreen.value = if (returnTarget == ScreenState.CONVERSATION && _activeChat.value == null) {
+            ScreenState.CHATS
+        } else {
+            returnTarget
+        }
+    }
+
+    fun openTermsOfService(returnScreen: ScreenState = _currentScreen.value) {
+        _termsReturnScreen.value = if (returnScreen == ScreenState.TERMS_OF_SERVICE) {
+            ScreenState.CHATS
+        } else {
+            returnScreen
+        }
+        _currentScreen.value = ScreenState.TERMS_OF_SERVICE
+    }
+
+    fun closeTermsOfService() {
+        val returnTarget = _termsReturnScreen.value
         _currentScreen.value = if (returnTarget == ScreenState.CONVERSATION && _activeChat.value == null) {
             ScreenState.CHATS
         } else {

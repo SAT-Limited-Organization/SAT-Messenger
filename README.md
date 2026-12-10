@@ -12,7 +12,7 @@
 <img width="665" height="568" alt="Screenshot_20261127-190921_1" src="https://github.com/user-attachments/assets/08e382ef-0be5-4378-b19b-3a0c2d9304ed" />
 
 
-> **GitHub Pages Documentation:** Browse the full documentation, downloadable packages, searchable web User Manual ([`docs/manual.html`](docs/manual.html)), interactive **Video Tutorials** ([`docs/tutorials.html`](docs/tutorials.html)), and [Privacy Policy](docs/privacy.html) in [`docs/`](docs/index.html) (enable **Settings → Pages → Deploy from a branch → `/docs`** to publish at `https://sat-limited-organization.github.io/SAT-Messenger/`).
+> **GitHub Pages Documentation:** Browse the full documentation, downloadable packages, searchable web User Manual ([`docs/manual.html`](docs/manual.html)), interactive **Video Tutorials** ([`docs/tutorials.html`](docs/tutorials.html)), [Privacy Policy](docs/privacy.html), and [Terms of App Service](docs/terms.html) in [`docs/`](docs/index.html) (enable **Settings → Pages → Deploy from a branch → `/docs`** to publish at `https://sat-limited-organization.github.io/SAT-Messenger/`).
 
 ---
 
@@ -147,6 +147,7 @@ The app follows **MVVM** + **Clean Repository Architecture** with reactive Kotli
 │   ├── tutorials/                    # 6 HD MP4 tutorial videos & poster thumbnails
 │   ├── architecture.html             # Architecture, Firestore schema & CI/CD docs
 │   ├── privacy.html                  # Privacy Policy (data usage, security, user rights)
+│   ├── terms.html                    # Terms of App Service (acceptable use, AI & governance)
 │   └── README.md                     # Markdown documentation index
 ├── windows_app/                      # Companion Windows Desktop client + PyInstaller build
 ├── app/

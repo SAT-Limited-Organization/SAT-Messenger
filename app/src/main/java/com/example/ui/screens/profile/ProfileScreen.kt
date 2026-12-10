@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LightMode
@@ -179,6 +180,7 @@ fun ProfileScreen(
     onOpenBatterySettings: () -> Unit = {},
     onOpenChatThemes: (() -> Unit)? = null,
     onOpenVideoTutorials: (() -> Unit)? = null,
+    onOpenTermsOfService: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
@@ -1688,6 +1690,21 @@ fun ProfileScreen(
                         Icon(imageVector = Icons.Default.OndemandVideo, contentDescription = null, tint = SatElectricBlue)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(stringResource(R.string.profile_video_tutorials_button))
+                    }
+                }
+
+                if (onOpenTermsOfService != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = onOpenTermsOfService,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("open_terms_profile_button")
+                    ) {
+                        Icon(imageVector = Icons.Default.Gavel, contentDescription = null, tint = SatTeal)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.terms_profile_button))
                     }
                 }
 

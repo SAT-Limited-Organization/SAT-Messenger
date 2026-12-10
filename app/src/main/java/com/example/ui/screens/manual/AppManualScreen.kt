@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Help
@@ -58,6 +59,7 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.ui.screens.legal.TermsOfServiceScreen
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -546,6 +548,22 @@ private val MANUAL_SECTIONS = listOf(
         tips = listOf(
             "All 6 tutorial videos are bundled offline inside SAT Messenger and also published in the repository under docs/tutorials/."
         )
+    ),
+    ManualSection(
+        id = "terms_of_service",
+        category = "Privacy & Safety",
+        title = "Terms of App Service & Acceptable Use",
+        icon = Icons.Default.Gavel,
+        badge = "Governance",
+        summary = "Review account rules, acceptable messaging conduct, admin governance authority, SAT Limited AI disclaimers, and liability terms.",
+        steps = listOf(
+            "Tap 'Read Terms of App Service' in this Manual, on the Sign-In screen, in Chats ⋮ > Terms of App Service, or inside Profile & Settings.",
+            "Review clauses covering Google Sign-In, @username policies, group/community admin roles, SAT Limited AI usage, media licensing, and account deletion.",
+            "Tap 'Acknowledge Terms' inside the Terms screen to record your local acceptance for the installed app version."
+        ),
+        tips = listOf(
+            "Terms of App Service are also published alongside the Privacy Policy in docs/terms.html."
+        )
     )
 )
 
@@ -554,11 +572,13 @@ private val MANUAL_SECTIONS = listOf(
 fun AppManualScreen(
     onBack: () -> Unit,
     onOpenVideoTutorials: (() -> Unit)? = null,
+    onOpenTermsOfService: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
 
     var showInlineTutorials by remember { mutableStateOf(false) }
+    var showInlineTerms by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("All") }
     val categories = listOf(
@@ -763,6 +783,60 @@ fun AppManualScreen(
                     }
                 }
 
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Quick Launch Terms of App Service Card
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = SatTeal.copy(alpha = 0.12f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            if (onOpenTermsOfService != null) {
+                                onOpenTermsOfService()
+                            } else {
+                                showInlineTerms = true
+                            }
+                        }
+                        .testTag("manual_open_terms_button")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(14.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .background(SatTeal, RoundedCornerShape(10.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Gavel,
+                                contentDescription = "Terms of App Service",
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Terms of App Service",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Service agreement, AI disclaimers, admin governance & user conduct",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(14.dp))
 
                 // Search field
@@ -855,6 +929,18 @@ fun AppManualScreen(
             VideoTutorialsScreen(
                 onBack = { showInlineTutorials = false },
                 onOpenManual = { showInlineTutorials = false }
+            )
+        }
+    }
+
+    if (showInlineTerms) {
+        Dialog(
+            onDismissRequest = { showInlineTerms = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            TermsOfServiceScreen(
+                onBack = { showInlineTerms = false },
+                onOpenManual = { showInlineTerms = false }
             )
         }
     }

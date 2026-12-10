@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.ButtonDefaults
@@ -67,6 +68,7 @@ import com.example.BuildConfig
 import com.example.R
 import com.example.data.repository.AuthUiState
 import com.example.ui.components.ErrorCard
+import com.example.ui.screens.legal.TermsOfServiceScreen
 import com.example.ui.screens.manual.AppManualScreen
 import com.example.ui.screens.manual.VideoTutorialsScreen
 import com.example.ui.theme.GoogleBrandBlue
@@ -84,11 +86,13 @@ fun SignInScreen(
     onDismissError: () -> Unit = {},
     onOpenManual: (() -> Unit)? = null,
     onOpenVideoTutorials: (() -> Unit)? = null,
+    onOpenTermsOfService: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     var showInlineManual by remember { mutableStateOf(false) }
     var showInlineTutorials by remember { mutableStateOf(false) }
+    var showInlineTerms by remember { mutableStateOf(false) }
     val isLoading = authState is AuthUiState.Loading
 
     val bgPrimary = MaterialTheme.colorScheme.background
@@ -404,13 +408,50 @@ fun SignInScreen(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 Text(
-                    text = "Compliant with SAT Limited Data Governance and Access Control Policies.",
+                    text = stringResource(R.string.terms_signin_notice),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
                     textAlign = TextAlign.Center
                 )
 
                 Spacer(modifier = Modifier.height(6.dp))
+
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = SatElectricBlue.copy(alpha = 0.10f),
+                    border = BorderStroke(1.dp, SatElectricBlue.copy(alpha = 0.3f)),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable {
+                            if (onOpenTermsOfService != null) {
+                                onOpenTermsOfService()
+                            } else {
+                                showInlineTerms = true
+                            }
+                        }
+                        .testTag("signin_terms_button")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Gavel,
+                            contentDescription = null,
+                            tint = SatElectricBlue,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.terms_signin_action),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = SatElectricBlue
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
 
                 Text(
                     text = "SAT Messenger v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
@@ -433,6 +474,10 @@ fun SignInScreen(
                 onOpenVideoTutorials = {
                     showInlineManual = false
                     showInlineTutorials = true
+                },
+                onOpenTermsOfService = {
+                    showInlineManual = false
+                    showInlineTerms = true
                 }
             )
         }
@@ -447,6 +492,21 @@ fun SignInScreen(
                 onBack = { showInlineTutorials = false },
                 onOpenManual = {
                     showInlineTutorials = false
+                    showInlineManual = true
+                }
+            )
+        }
+    }
+
+    if (showInlineTerms) {
+        Dialog(
+            onDismissRequest = { showInlineTerms = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            TermsOfServiceScreen(
+                onBack = { showInlineTerms = false },
+                onOpenManual = {
+                    showInlineTerms = false
                     showInlineManual = true
                 }
             )

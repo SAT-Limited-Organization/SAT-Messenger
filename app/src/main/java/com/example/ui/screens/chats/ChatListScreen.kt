@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.DonutLarge
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Link
@@ -223,6 +224,7 @@ fun ChatListScreen(
     onCreateCommunityRequestConsumed: () -> Unit = {},
     onOpenChatThemes: (() -> Unit)? = null,
     onOpenVideoTutorials: (() -> Unit)? = null,
+    onOpenTermsOfService: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var selectedNavTab by remember { mutableStateOf(MainNavTab.CHATS) }
@@ -424,6 +426,19 @@ fun ChatListScreen(
                                         onOpenVideoTutorials()
                                     },
                                     modifier = Modifier.testTag("open_video_tutorials_button")
+                                )
+                            }
+                            if (onOpenTermsOfService != null) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.terms_menu_label)) },
+                                    leadingIcon = {
+                                        Icon(Icons.Default.Gavel, contentDescription = null, tint = SatElectricBlue)
+                                    },
+                                    onClick = {
+                                        showTopOverflowMenu = false
+                                        onOpenTermsOfService()
+                                    },
+                                    modifier = Modifier.testTag("open_terms_button")
                                 )
                             }
                         }
