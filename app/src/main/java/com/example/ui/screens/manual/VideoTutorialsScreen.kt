@@ -18,14 +18,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -249,6 +252,7 @@ fun VideoTutorialsScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             TopAppBar(
                 navigationIcon = {
@@ -319,7 +323,8 @@ fun VideoTutorialsScreen(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .padding(innerPadding),
+            contentAlignment = Alignment.TopCenter
         ) {
             val isWideScreen = maxWidth >= 840.dp
 
@@ -327,6 +332,7 @@ fun VideoTutorialsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
+                        .widthIn(max = 1120.dp)
                         .padding(horizontal = 20.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(20.dp)
                 ) {
@@ -428,6 +434,7 @@ fun VideoTutorialsScreen(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
+                        .widthIn(max = 760.dp)
                         .padding(horizontal = 16.dp)
                         .testTag("tutorials_playlist"),
                     contentPadding = PaddingValues(vertical = 12.dp),

@@ -19,8 +19,9 @@ android {
     applicationId = "com.satmessenger.satlimited"
     minSdk = 24
     targetSdk = 36
-    versionCode = 6
-    versionName = "5.2.07.11.2026.14.5.10"
+    versionCode = 7
+    versionName = "6.2.07.11.2026.14.5.1-beta"
+    buildConfigField("String", "VERSION_LABEL", "\"beta\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

@@ -5,10 +5,22 @@ import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
+import android.util.Base64
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.local.OfflineMessageQueue
+import com.example.data.local.PendingMessageStatus
+import com.example.data.local.PendingOutgoingMessage
+import com.example.ui.components.ChatSummaryUiState
+import com.example.ui.components.VoiceTranscriptUiState
+import java.net.HttpURLConnection
+import java.net.URL
 import com.example.data.model.AvailabilityStatus
 import com.example.data.model.BlockedUser
 import com.example.data.model.Channel
@@ -39,10 +51,13 @@ import com.example.data.repository.DeviceContactInfo
 import com.example.data.repository.DeviceContactMatch
 import com.example.data.repository.DeviceContactsRepository
 import com.example.data.repository.InviteRepository
+import com.example.data.repository.GroundingSource
 import com.example.data.repository.SatAiMessage
 import com.example.data.repository.SatAiMode
 import com.example.data.repository.SatAiRepository
 import com.example.data.repository.SatAiUiState
+import org.json.JSONArray
+import org.json.JSONObject
 import android.graphics.BitmapFactory
 import com.example.data.repository.SocialFeaturesRepository
 import com.example.data.repository.ThemePreferencesRepository
@@ -74,6 +89,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import com.example.ai.LiveTranslationManager
+import com.example.ai.LiveTranslationVoiceState
+import com.example.data.repository.findSupportedLanguageByCode
+import com.example.ui.components.MessageTranslationUiState
+import com.example.ui.screens.ai.LivePhraseTranslationState
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -94,7 +114,8 @@ enum class ScreenState {
     FIND_FRIENDS,
     CHAT_THEME,
     VIDEO_TUTORIALS,
-    TERMS_OF_SERVICE
+    TERMS_OF_SERVICE,
+    LIVE_TRANSLATION
 }
 
 sealed interface AiChatThemeGenState {
@@ -125,7 +146,8 @@ class MessengerViewModel(
     private val contactDiscoveryService: ContactDiscoveryService = ContactDiscoveryService(),
     private val themePreferencesRepository: ThemePreferencesRepository = ThemePreferencesRepository(context),
     private val callRepository: CallRepository = CallRepository(context),
-    private val callMediaController: CallMediaController = CallMediaController(context)
+    private val callMediaController: CallMediaController = CallMediaController(context),
+    private val liveTranslationManager: LiveTranslationManager = LiveTranslationManager()
 ) : ViewModel() {
 
     private val appContext = context.applicationContext
@@ -162,12 +184,72 @@ class MessengerViewModel(
                 initialValue = ChatMessageAnimationStyle.SPRING_POP
             )
 
+    val preferredLanguageCode: StateFlow<String> =
+        themePreferencesRepository.preferredLanguageCodeFlow
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.Eagerly,
+                initialValue = "en"
+            )
+
+    val autoTranslateMessages: StateFlow<Boolean> =
+        themePreferencesRepository.autoTranslateMessagesFlow
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.Eagerly,
+                initialValue = false
+            )
+
+    private val _messageTranslations = MutableStateFlow<Map<String, MessageTranslationUiState>>(emptyMap())
+    val messageTranslations: StateFlow<Map<String, MessageTranslationUiState>> = _messageTranslations.asStateFlow()
+
+    private val inFlightTranslations = mutableSetOf<String>()
+
+    private val offlineMessageQueue = OfflineMessageQueue(appContext)
+    private val _pendingMessages = MutableStateFlow<List<PendingOutgoingMessage>>(offlineMessageQueue.loadAll())
+    val pendingMessages: StateFlow<List<PendingOutgoingMessage>> = _pendingMessages.asStateFlow()
+
+    private val _chatSummaryState = MutableStateFlow<ChatSummaryUiState>(ChatSummaryUiState.Idle)
+    val chatSummaryState: StateFlow<ChatSummaryUiState> = _chatSummaryState.asStateFlow()
+    private var lastSummaryUnreadOnly = false
+    private var chatSummaryJob: Job? = null
+
+    private val _smartReplies = MutableStateFlow<List<String>>(emptyList())
+    val smartReplies: StateFlow<List<String>> = _smartReplies.asStateFlow()
+
+    private val _isLoadingSmartReplies = MutableStateFlow(false)
+    val isLoadingSmartReplies: StateFlow<Boolean> = _isLoadingSmartReplies.asStateFlow()
+    private var smartRepliesJob: Job? = null
+    private var lastSmartReplySourceMsgId: String? = null
+
+    private val _voiceTranscripts = MutableStateFlow<Map<String, VoiceTranscriptUiState>>(emptyMap())
+    val voiceTranscripts: StateFlow<Map<String, VoiceTranscriptUiState>> = _voiceTranscripts.asStateFlow()
+    private val inFlightTranscripts = mutableSetOf<String>()
+
+    private val isFlushingOfflineQueue = AtomicBoolean(false)
+    private var connectivityManager: ConnectivityManager? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+    val liveTranslationVoiceState: StateFlow<LiveTranslationVoiceState> = liveTranslationManager.state
+
+    private val _liveLangACode = MutableStateFlow("en")
+    val liveLangACode: StateFlow<String> = _liveLangACode.asStateFlow()
+
+    private val _liveLangBCode = MutableStateFlow("es")
+    val liveLangBCode: StateFlow<String> = _liveLangBCode.asStateFlow()
+
+    private val _livePhraseTranslationState = MutableStateFlow<LivePhraseTranslationState>(LivePhraseTranslationState.Idle)
+    val livePhraseTranslationState: StateFlow<LivePhraseTranslationState> = _livePhraseTranslationState.asStateFlow()
+
+    private var liveTranslationJob: Job? = null
+
     private val _chatThemeTargetChatId = MutableStateFlow<String?>(null)
     val chatThemeTargetChatId: StateFlow<String?> = _chatThemeTargetChatId.asStateFlow()
 
     private val _chatThemeReturnScreen = MutableStateFlow(ScreenState.CHATS)
     private val _videoTutorialsReturnScreen = MutableStateFlow(ScreenState.CHATS)
     private val _termsReturnScreen = MutableStateFlow(ScreenState.CHATS)
+    private val _liveTranslationReturnScreen = MutableStateFlow(ScreenState.CHATS)
 
     private val _aiChatThemeState = MutableStateFlow<AiChatThemeGenState>(AiChatThemeGenState.Idle)
     val aiChatThemeState: StateFlow<AiChatThemeGenState> = _aiChatThemeState.asStateFlow()
@@ -265,6 +347,9 @@ class MessengerViewModel(
 
     private val _replyingTo = MutableStateFlow<Message?>(null)
     val replyingTo: StateFlow<Message?> = _replyingTo.asStateFlow()
+
+    private val _editingMessage = MutableStateFlow<Message?>(null)
+    val editingMessage: StateFlow<Message?> = _editingMessage.asStateFlow()
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -414,11 +499,14 @@ class MessengerViewModel(
                 }
             }
         }
+
+        registerConnectivityCallback()
     }
 
     private fun onUserAuthenticated(user: FirebaseUser) {
         val uid = user.uid
         currentObservedUserId = uid
+        loadSatAiSession(uid)
         NotificationSyncPrefs.setLastSignedInUserId(appContext, uid)
         if (_systemNotificationsEnabled.value) {
             BackgroundNotificationScheduler.schedulePeriodicSync(appContext)
@@ -521,12 +609,44 @@ class MessengerViewModel(
                     if (!chatMessageListeners.containsKey(chat.id)) {
                         chatMessageListeners[chat.id] = viewModelScope.launch {
                             var isInitialEmission = true
-                            chatRepository.observeMessages(chat.id).collectLatest { msgs ->
-                                val unread = msgs.count { it.senderId != uid && it.readBy[uid] != true && !it.deleted }
+                            chatRepository.observeMessages(chat.id).collectLatest { rawMsgs ->
+                                val nowMs = System.currentTimeMillis()
+                                val msgs = rawMsgs.filter { !it.isExpired(nowMs) }
+                                val latestChat = _chats.value.firstOrNull { it.id == chat.id } ?: chat
+                                val isDirectNoReceipts = latestChat.type != "group" && !_privacySettings.value.readReceipts
+                                val unread = msgs.count { msg ->
+                                    if (msg.senderId == uid || msg.deleted) {
+                                        false
+                                    } else if (isDirectNoReceipts) {
+                                        val msgTs = msg.createdAt?.toDate()?.time
+                                        val localReadMs = latestChat.lastLocalReadAtMs
+                                        if (localReadMs != null && msgTs != null) {
+                                            msgTs > localReadMs
+                                        } else {
+                                            msg.readBy[uid] != true
+                                        }
+                                    } else {
+                                        msg.readBy[uid] != true
+                                    }
+                                }
                                 _unreadCounts.update { currentMap ->
                                     val updated = currentMap + (chat.id to unread)
                                     _totalUnreadCount.value = updated.values.sum()
                                     updated
+                                }
+
+                                val undeliveredIds = msgs
+                                    .filter {
+                                        it.senderId != uid &&
+                                            !it.deleted &&
+                                            it.deliveredBy[uid] != true &&
+                                            it.readBy[uid] != true
+                                    }
+                                    .map { it.id }
+                                if (undeliveredIds.isNotEmpty() && _activeChat.value?.id != chat.id) {
+                                    viewModelScope.launch {
+                                        chatRepository.markMessagesAsDelivered(chat.id, undeliveredIds)
+                                    }
                                 }
 
                                 val latest = msgs.lastOrNull()
@@ -541,7 +661,8 @@ class MessengerViewModel(
                                     NotificationSyncPrefs.markMessagesSeeded(appContext, uid, seedIds)
                                 }
 
-                                val shouldNotifyChat = !_isAppInForeground.value || _activeChat.value?.id != chat.id
+                                val shouldNotifyChat = !latestChat.isMuted &&
+                                    (!_isAppInForeground.value || _activeChat.value?.id != chat.id)
 
                                 if (latest != null &&
                                     latest.senderId != uid &&
@@ -562,6 +683,7 @@ class MessengerViewModel(
                                         "gif" -> if (latest.text.isNotBlank()) "🎞️ ${latest.text}" else "🎞️ GIF"
                                         "file" -> "📎 ${latest.fileName ?: "Document"}"
                                         "audio" -> "🎤 Voice message"
+                                        "poll" -> "📊 Poll: ${latest.pollQuestion?.takeIf { it.isNotBlank() } ?: latest.text}"
                                         else -> latest.text
                                     }
                                     val resolvedSender = latest.senderName.takeIf { it.isNotBlank() }
@@ -573,7 +695,7 @@ class MessengerViewModel(
                                     }
 
                                     if (_systemNotificationsEnabled.value && isNewSystemAlert) {
-                                        val chatTitle = chat.getDisplayNameOrUsername(
+                                        val chatTitle = latestChat.getDisplayNameOrUsername(
                                             currentUserId = uid,
                                             directoryUsers = _directoryUsers.value
                                         )
@@ -582,7 +704,7 @@ class MessengerViewModel(
                                             chatTitle = chatTitle,
                                             senderName = resolvedSender,
                                             messageText = preview,
-                                            isGroup = chat.type == "group"
+                                            isGroup = latestChat.type == "group"
                                         )
                                     }
                                 }
@@ -755,6 +877,8 @@ class MessengerViewModel(
             _pendingDeepLinkInviteCode.value = null
             openJoinInviteDialog(code)
         }
+
+        flushOfflineQueue()
     }
 
     private fun onUserSignedOut() {
@@ -810,11 +934,15 @@ class MessengerViewModel(
         _secondaryUsernameAvailability.value = SecondaryUsernameAvailability.Idle
         _userProfile.value = null
         _activeChat.value = null
+        _replyingTo.value = null
+        _editingMessage.value = null
         _activeChannel.value = null
         _activeInviteDialogLink.value = null
         _showJoinInviteDialog.value = false
         _pendingInvitePreview.value = null
         _satAiMessages.value = emptyList()
+        _satAiMode.value = SatAiMode.SMART
+        _satAiWebGroundingEnabled.value = true
         _satAiUiState.value = SatAiUiState.Idle
         _currentScreen.value = ScreenState.CHATS
     }
@@ -852,6 +980,7 @@ class MessengerViewModel(
         _activeChat.value = chat
         _currentScreen.value = ScreenState.CONVERSATION
         _replyingTo.value = null
+        _editingMessage.value = null
         if (_inAppNotification.value?.first == chat.id) {
             _inAppNotification.value = null
         }
@@ -863,21 +992,66 @@ class MessengerViewModel(
         activeChatJob = viewModelScope.launch {
             chatRepository.observeChat(chat.id).collectLatest { updatedChat ->
                 if (updatedChat != null) {
-                    _activeChat.value = updatedChat
+                    val sessionMerged = _chats.value.firstOrNull { it.id == chat.id }
+                    _activeChat.value = updatedChat.copy(
+                        isPinned = sessionMerged?.isPinned ?: updatedChat.isPinned,
+                        isMuted = sessionMerged?.isMuted ?: updatedChat.isMuted,
+                        pinnedAtMs = sessionMerged?.pinnedAtMs ?: updatedChat.pinnedAtMs,
+                        lastLocalReadAtMs = sessionMerged?.lastLocalReadAtMs ?: updatedChat.lastLocalReadAtMs
+                    )
                 }
             }
         }
 
+        _smartReplies.value = emptyList()
+        _isLoadingSmartReplies.value = false
+        lastSmartReplySourceMsgId = null
+        smartRepliesJob?.cancel()
+
+        val shouldSendReceipts = chat.type == "group" || _privacySettings.value.readReceipts
+
         messagesJob?.cancel()
         messagesJob = viewModelScope.launch {
-            chatRepository.observeMessages(chat.id).collectLatest { list ->
+            chatRepository.observeMessages(chat.id).collectLatest { rawList ->
+                val list = rawList.filter { !it.isExpired() }
                 _messages.value = list
+                val myUid = _userProfile.value?.userId ?: authRepository.authState.value.let {
+                    (it as? AuthUiState.Authenticated)?.user?.uid
+                }
+                val currentChat = _activeChat.value ?: chat
+                val allowReceipts = currentChat.type == "group" || _privacySettings.value.readReceipts
+                if (!myUid.isNullOrBlank() && list.any { it.senderId != myUid && it.readBy[myUid] != true && !it.deleted }) {
+                    viewModelScope.launch {
+                        chatRepository.markMessagesAsRead(chat.id, sendReceipts = allowReceipts)
+                    }
+                }
+                val latestIncoming = list.lastOrNull {
+                    it.senderId != myUid && !it.deleted && it.type == "text" && it.text.isNotBlank()
+                }
+                if (latestIncoming != null &&
+                    list.lastOrNull()?.id == latestIncoming.id &&
+                    latestIncoming.id != lastSmartReplySourceMsgId
+                ) {
+                    requestSmartRepliesForActiveChat(list)
+                }
+                if (autoTranslateMessages.value) {
+                    list.takeLast(15).forEach { msg ->
+                        if (msg.senderId != myUid &&
+                            !msg.deleted &&
+                            msg.type != "poll" &&
+                            msg.text.isNotBlank() &&
+                            !_messageTranslations.value.containsKey(msg.id)
+                        ) {
+                            translateMessage(msg, force = false)
+                        }
+                    }
+                }
             }
         }
 
-        // Mark messages as read
+        // Mark messages as read (honoring WhatsApp reciprocal read receipt rule in direct chats)
         viewModelScope.launch {
-            chatRepository.markMessagesAsRead(chat.id)
+            chatRepository.markMessagesAsRead(chat.id, sendReceipts = shouldSendReceipts)
         }
     }
 
@@ -896,7 +1070,15 @@ class MessengerViewModel(
             }
         }
         activeChatJob?.cancel()
+        smartRepliesJob?.cancel()
+        chatSummaryJob?.cancel()
+        _smartReplies.value = emptyList()
+        _isLoadingSmartReplies.value = false
+        _chatSummaryState.value = ChatSummaryUiState.Idle
+        lastSmartReplySourceMsgId = null
         _activeChat.value = null
+        _replyingTo.value = null
+        _editingMessage.value = null
         _currentScreen.value = ScreenState.CHATS
     }
 
@@ -1067,10 +1249,31 @@ class MessengerViewModel(
         val reply = _replyingTo.value
 
         if (text.isBlank() && attachmentUrl == null) return
+        _replyingTo.value = null
+        _smartReplies.value = emptyList()
+        _isLoadingSmartReplies.value = false
+
+        val canQueueOffline = type == "text" && attachmentUrl == null && text.isNotBlank()
+        if (canQueueOffline && !isDeviceOnline()) {
+            val queued = PendingOutgoingMessage(
+                localId = UUID.randomUUID().toString(),
+                chatId = chat.id,
+                text = text.trim(),
+                type = type,
+                replyToId = reply?.id,
+                replyToText = reply?.let { if (it.deleted) "Deleted message" else it.text.take(120) },
+                replyToSender = reply?.senderName,
+                disappearingTimerSeconds = chat.disappearingTimerSeconds,
+                status = PendingMessageStatus.QUEUED
+            )
+            _pendingMessages.value = offlineMessageQueue.enqueue(queued)
+            _toastMessage.value = "Queued offline. Will send when back online."
+            return
+        }
 
         viewModelScope.launch {
-            chatRepository.setTyping(chat.id, false)
-            chatRepository.sendMessage(
+            runCatching { chatRepository.setTyping(chat.id, false) }
+            val result = chatRepository.sendMessage(
                 chatId = chat.id,
                 senderName = current.displayName,
                 text = text,
@@ -1079,9 +1282,29 @@ class MessengerViewModel(
                 fileName = fileName,
                 fileSize = fileSize,
                 durationSeconds = durationSeconds,
-                replyTo = reply
+                replyTo = reply,
+                disappearingTimerSeconds = chat.disappearingTimerSeconds
             )
-            _replyingTo.value = null
+            result.onFailure { err ->
+                if (canQueueOffline) {
+                    val failedItem = PendingOutgoingMessage(
+                        localId = UUID.randomUUID().toString(),
+                        chatId = chat.id,
+                        text = text.trim(),
+                        type = type,
+                        replyToId = reply?.id,
+                        replyToText = reply?.let { if (it.deleted) "Deleted message" else it.text.take(120) },
+                        replyToSender = reply?.senderName,
+                        disappearingTimerSeconds = chat.disappearingTimerSeconds,
+                        status = PendingMessageStatus.FAILED,
+                        errorMessage = err.localizedMessage
+                    )
+                    _pendingMessages.value = offlineMessageQueue.enqueue(failedItem)
+                    _toastMessage.value = "Send failed. Saved to offline retry queue."
+                } else {
+                    _toastMessage.value = err.localizedMessage ?: "Failed to send message."
+                }
+            }
         }
     }
 
@@ -1105,11 +1328,43 @@ class MessengerViewModel(
 
     fun setReplyingTo(message: Message?) {
         _replyingTo.value = message
+        if (message != null) {
+            _editingMessage.value = null
+        }
+    }
+
+    fun setEditingMessage(message: Message?) {
+        _editingMessage.value = message
+        if (message != null) {
+            _replyingTo.value = null
+        }
+    }
+
+    fun editMessage(message: Message, newText: String) {
+        val chat = _activeChat.value ?: return
+        val cleanText = newText.trim()
+        if (cleanText.isBlank()) {
+            _toastMessage.value = "Edited message cannot be empty."
+            return
+        }
+        viewModelScope.launch {
+            chatRepository.setTyping(chat.id, false)
+            chatRepository.editMessage(chat.id, message.id, cleanText)
+                .onSuccess {
+                    _editingMessage.value = null
+                }
+                .onFailure { err ->
+                    _toastMessage.value = err.localizedMessage ?: "Failed to update message."
+                }
+        }
     }
 
     fun deleteMessage(message: Message) {
         val chat = _activeChat.value ?: return
         viewModelScope.launch {
+            if (_editingMessage.value?.id == message.id) {
+                _editingMessage.value = null
+            }
             chatRepository.deleteMessage(chat.id, message.id)
         }
     }
@@ -1120,6 +1375,226 @@ class MessengerViewModel(
             val result = chatRepository.toggleMessageReaction(chat.id, messageId, emoji)
             result.onFailure {
                 _toastMessage.value = "Failed to update reaction: ${it.localizedMessage}"
+            }
+        }
+    }
+
+    fun sendPoll(question: String, options: List<String>, allowMultiple: Boolean) {
+        val chat = _activeChat.value ?: return
+        val current = _userProfile.value ?: return
+        val reply = _replyingTo.value
+        val cleanQuestion = question.trim()
+        val cleanOptions = options.map { it.trim() }.filter { it.isNotBlank() }
+        if (cleanQuestion.isBlank() || cleanOptions.size < 2) {
+            _toastMessage.value = "Enter a poll question and at least 2 options."
+            return
+        }
+        viewModelScope.launch {
+            chatRepository.setTyping(chat.id, false)
+            chatRepository.sendPollMessage(
+                chatId = chat.id,
+                senderName = current.displayName,
+                question = cleanQuestion,
+                options = cleanOptions,
+                allowMultiple = allowMultiple,
+                replyTo = reply,
+                disappearingTimerSeconds = chat.disappearingTimerSeconds
+            ).onSuccess {
+                _replyingTo.value = null
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Failed to create poll."
+            }
+        }
+    }
+
+    fun votePoll(messageId: String, optionIndex: Int) {
+        val chat = _activeChat.value ?: return
+        viewModelScope.launch {
+            chatRepository.votePoll(chat.id, messageId, optionIndex)
+                .onFailure { err ->
+                    _toastMessage.value = err.localizedMessage ?: "Failed to submit vote."
+                }
+        }
+    }
+
+    fun closePoll(messageId: String) {
+        val chat = _activeChat.value ?: return
+        viewModelScope.launch {
+            chatRepository.closePoll(chat.id, messageId)
+                .onSuccess {
+                    _toastMessage.value = "Poll closed."
+                }
+                .onFailure { err ->
+                    _toastMessage.value = err.localizedMessage ?: "Failed to close poll."
+                }
+        }
+    }
+
+    fun setPreferredLanguageCode(code: String) {
+        val targetLang = findSupportedLanguageByCode(code)
+        viewModelScope.launch {
+            themePreferencesRepository.setPreferredLanguageCode(targetLang.code)
+            _messageTranslations.value = emptyMap()
+            inFlightTranslations.clear()
+            _liveLangACode.value = targetLang.code
+            if (_liveLangBCode.value == targetLang.code) {
+                _liveLangBCode.value = if (targetLang.code == "en") "es" else "en"
+            }
+            if (autoTranslateMessages.value && _activeChat.value != null) {
+                val myUid = _userProfile.value?.userId
+                _messages.value.takeLast(12).forEach { msg ->
+                    if (msg.senderId != myUid && !msg.deleted && msg.type != "poll" && msg.text.isNotBlank()) {
+                        translateMessage(msg, force = true)
+                    }
+                }
+            }
+        }
+    }
+
+    fun setAutoTranslateMessages(enabled: Boolean) {
+        viewModelScope.launch {
+            themePreferencesRepository.setAutoTranslateMessages(enabled)
+            if (enabled && _activeChat.value != null) {
+                val myUid = _userProfile.value?.userId
+                _messages.value.takeLast(12).forEach { msg ->
+                    if (msg.senderId != myUid &&
+                        !msg.deleted &&
+                        msg.type != "poll" &&
+                        msg.text.isNotBlank() &&
+                        !_messageTranslations.value.containsKey(msg.id)
+                    ) {
+                        translateMessage(msg, force = false)
+                    }
+                }
+            }
+        }
+    }
+
+    fun translateMessage(message: Message, force: Boolean = false) {
+        if (message.deleted || message.type == "poll" || message.text.isBlank()) return
+        val existing = _messageTranslations.value[message.id]
+        if (!force && existing is MessageTranslationUiState.Translated) {
+            _messageTranslations.update { current ->
+                current + (message.id to existing.copy(showOriginal = false))
+            }
+            return
+        }
+        if (!inFlightTranslations.add(message.id)) return
+        val targetLang = findSupportedLanguageByCode(preferredLanguageCode.value)
+        _messageTranslations.update { current ->
+            current + (message.id to MessageTranslationUiState.Loading)
+        }
+        viewModelScope.launch {
+            try {
+                val result = satAiRepository.translateMessageText(
+                    text = message.text,
+                    targetLanguageName = targetLang.displayName
+                )
+                result.onSuccess { translated ->
+                    _messageTranslations.update { current ->
+                        current + (
+                            message.id to MessageTranslationUiState.Translated(
+                                detectedSourceLanguage = translated.detectedLanguage,
+                                targetLanguage = targetLang.displayName,
+                                translatedText = translated.translatedText,
+                                showOriginal = false
+                            )
+                            )
+                    }
+                }.onFailure { err ->
+                    _messageTranslations.update { current ->
+                        current + (
+                            message.id to MessageTranslationUiState.Error(
+                                err.localizedMessage ?: "Translation failed."
+                            )
+                            )
+                    }
+                }
+            } finally {
+                inFlightTranslations.remove(message.id)
+            }
+        }
+    }
+
+    fun toggleShowOriginalTranslation(messageId: String) {
+        _messageTranslations.update { current ->
+            val existing = current[messageId]
+            if (existing is MessageTranslationUiState.Translated) {
+                current + (messageId to existing.copy(showOriginal = !existing.showOriginal))
+            } else {
+                current
+            }
+        }
+    }
+
+    fun openLiveTranslation(fromScreen: ScreenState = _currentScreen.value) {
+        if (fromScreen != ScreenState.LIVE_TRANSLATION) {
+            _liveTranslationReturnScreen.value = fromScreen
+        }
+        val myCode = preferredLanguageCode.value
+        _liveLangACode.value = myCode
+        if (_liveLangBCode.value == myCode) {
+            _liveLangBCode.value = if (myCode == "en") "es" else "en"
+        }
+        _currentScreen.value = ScreenState.LIVE_TRANSLATION
+    }
+
+    fun closeLiveTranslation() {
+        stopLiveTranslationSession()
+        _currentScreen.value = _liveTranslationReturnScreen.value
+    }
+
+    fun setLiveLanguageA(code: String) {
+        _liveLangACode.value = findSupportedLanguageByCode(code).code
+    }
+
+    fun setLiveLanguageB(code: String) {
+        _liveLangBCode.value = findSupportedLanguageByCode(code).code
+    }
+
+    fun swapLiveTranslationLanguages() {
+        val oldA = _liveLangACode.value
+        _liveLangACode.value = _liveLangBCode.value
+        _liveLangBCode.value = oldA
+    }
+
+    fun startLiveTranslationSession() {
+        val langA = findSupportedLanguageByCode(_liveLangACode.value).displayName
+        val langB = findSupportedLanguageByCode(_liveLangBCode.value).displayName
+        liveTranslationJob?.cancel()
+        liveTranslationJob = viewModelScope.launch {
+            liveTranslationManager.startSession(langA, langB)
+        }
+    }
+
+    fun stopLiveTranslationSession() {
+        liveTranslationJob?.cancel()
+        liveTranslationJob = null
+        liveTranslationManager.stopSession()
+    }
+
+    fun translateLivePhrase(text: String) {
+        val clean = text.trim()
+        if (clean.isBlank()) return
+        val sourceLang = findSupportedLanguageByCode(_liveLangACode.value)
+        val targetLang = findSupportedLanguageByCode(_liveLangBCode.value)
+        _livePhraseTranslationState.value = LivePhraseTranslationState.Loading
+        viewModelScope.launch {
+            satAiRepository.translateMessageText(
+                text = clean,
+                targetLanguageName = targetLang.displayName,
+                sourceLanguageName = sourceLang.displayName
+            ).onSuccess { result ->
+                _livePhraseTranslationState.value = LivePhraseTranslationState.Success(
+                    sourceLanguage = result.detectedLanguage,
+                    targetLanguage = targetLang.displayName,
+                    originalText = clean,
+                    translatedText = result.translatedText
+                )
+            }.onFailure { err ->
+                _livePhraseTranslationState.value = LivePhraseTranslationState.Error(
+                    err.localizedMessage ?: "Phrase translation failed."
+                )
             }
         }
     }
@@ -1209,6 +1684,325 @@ class MessengerViewModel(
         notificationPrefs.edit()
             .putStringSet("$KEY_PINNED_CHATS_PREFIX$uid", ids)
             .apply()
+    }
+
+    fun setChatMuted(chatId: String, isMuted: Boolean) {
+        _chats.update { list ->
+            list.map { if (it.id == chatId) it.copy(isMuted = isMuted) else it }
+        }
+        _activeChat.update { current ->
+            if (current?.id == chatId) current.copy(isMuted = isMuted) else current
+        }
+        _toastMessage.value = if (isMuted) "Notifications muted." else "Notifications unmuted."
+        viewModelScope.launch {
+            chatRepository.setChatMuted(chatId, isMuted).onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Failed to update mute setting."
+            }
+        }
+    }
+
+    fun setDisappearingTimer(chatId: String, timerSeconds: Long) {
+        _chats.update { list ->
+            list.map { if (it.id == chatId) it.copy(disappearingTimerSeconds = timerSeconds) else it }
+        }
+        _activeChat.update { current ->
+            if (current?.id == chatId) current.copy(disappearingTimerSeconds = timerSeconds) else current
+        }
+        val label = when (timerSeconds) {
+            86400L -> "24 hours"
+            604800L -> "7 days"
+            7776000L -> "90 days"
+            else -> "Off"
+        }
+        _toastMessage.value = "Disappearing messages: $label"
+        viewModelScope.launch {
+            chatRepository.setDisappearingTimer(chatId, timerSeconds).onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Failed to update timer."
+            }
+        }
+    }
+
+    fun pinMessage(chatId: String, message: Message) {
+        val preview = when {
+            message.deleted -> "Deleted message"
+            message.type == "poll" -> "📊 ${message.pollQuestion?.takeIf { it.isNotBlank() } ?: message.text}"
+            message.type == "audio" -> "🎤 Voice message"
+            message.type == "image" -> if (message.text.isNotBlank()) "📷 ${message.text}" else "📷 Photo"
+            message.type == "video" -> if (message.text.isNotBlank()) "🎬 ${message.text}" else "🎬 Video"
+            message.type == "file" -> "📎 ${message.fileName ?: message.text.ifBlank { "Attachment" }}"
+            else -> message.text.ifBlank { message.type }
+        }.take(300)
+        val sender = message.senderName.ifBlank { "Member" }.take(100)
+        _activeChat.update { current ->
+            if (current?.id == chatId) {
+                current.copy(
+                    pinnedMessageId = message.id,
+                    pinnedMessageText = preview,
+                    pinnedMessageSender = sender
+                )
+            } else {
+                current
+            }
+        }
+        viewModelScope.launch {
+            chatRepository.setPinnedMessage(chatId, message)
+                .onSuccess { _toastMessage.value = "Message pinned." }
+                .onFailure { err -> _toastMessage.value = err.localizedMessage ?: "Failed to pin message." }
+        }
+    }
+
+    fun unpinMessage(chatId: String) {
+        _activeChat.update { current ->
+            if (current?.id == chatId) {
+                current.copy(
+                    pinnedMessageId = null,
+                    pinnedMessageText = null,
+                    pinnedMessageSender = null
+                )
+            } else {
+                current
+            }
+        }
+        viewModelScope.launch {
+            chatRepository.setPinnedMessage(chatId, null)
+                .onSuccess { _toastMessage.value = "Message unpinned." }
+                .onFailure { err -> _toastMessage.value = err.localizedMessage ?: "Failed to unpin message." }
+        }
+    }
+
+    fun summarizeActiveChat(unreadOnly: Boolean = lastSummaryUnreadOnly) {
+        val chat = _activeChat.value ?: return
+        val uid = _userProfile.value?.userId ?: Firebase.auth.currentUser?.uid
+        lastSummaryUnreadOnly = unreadOnly
+        val allVisible = _messages.value.filter { !it.deleted && !it.isExpired() }
+        val targetMessages = if (unreadOnly && !uid.isNullOrBlank()) {
+            allVisible.filter { it.senderId != uid && it.readBy[uid] != true }.ifEmpty { allVisible.takeLast(25) }
+        } else {
+            allVisible.takeLast(35)
+        }
+        val lines = targetMessages.map { msg ->
+            val who = if (msg.senderId == uid) "You" else msg.senderName.ifBlank { "Member" }
+            val body = when (msg.type) {
+                "poll" -> "Poll: ${msg.pollQuestion?.takeIf { it.isNotBlank() } ?: msg.text}"
+                "audio" -> _voiceTranscripts.value[msg.id]?.let { state ->
+                    if (state is VoiceTranscriptUiState.Ready) "Voice note: ${state.transcript}" else "Voice message"
+                } ?: "Voice message"
+                "image" -> if (msg.text.isNotBlank()) "[Photo] ${msg.text}" else "[Photo]"
+                "video" -> if (msg.text.isNotBlank()) "[Video] ${msg.text}" else "[Video]"
+                "file" -> "[File] ${msg.fileName ?: msg.text}"
+                else -> msg.text
+            }
+            "$who: $body"
+        }
+        if (lines.isEmpty()) {
+            _chatSummaryState.value = ChatSummaryUiState.Error("No messages available to summarize.")
+            return
+        }
+        chatSummaryJob?.cancel()
+        _chatSummaryState.value = ChatSummaryUiState.Loading
+        val chatTitle = chat.getDisplayNameOrUsername(
+            currentUserId = uid.orEmpty(),
+            directoryUsers = _directoryUsers.value
+        )
+        chatSummaryJob = viewModelScope.launch {
+            satAiRepository.summarizeChatMessages(
+                chatTitle = chatTitle,
+                transcriptLines = lines,
+                unreadOnly = unreadOnly
+            ).onSuccess { result ->
+                _chatSummaryState.value = ChatSummaryUiState.Ready(result)
+            }.onFailure { err ->
+                _chatSummaryState.value = ChatSummaryUiState.Error(
+                    err.localizedMessage ?: "Couldn't summarize chat right now."
+                )
+            }
+        }
+    }
+
+    fun clearChatSummary() {
+        chatSummaryJob?.cancel()
+        _chatSummaryState.value = ChatSummaryUiState.Idle
+    }
+
+    fun requestSmartRepliesForActiveChat(messages: List<Message>) {
+        val uid = _userProfile.value?.userId ?: Firebase.auth.currentUser?.uid ?: return
+        val visible = messages.filter { !it.deleted && !it.isExpired() }.takeLast(8)
+        val latest = visible.lastOrNull() ?: return
+        if (latest.senderId == uid || latest.type != "text" || latest.text.isBlank()) {
+            return
+        }
+        if (latest.id == lastSmartReplySourceMsgId) return
+        lastSmartReplySourceMsgId = latest.id
+        val lines = visible.map { msg ->
+            val who = if (msg.senderId == uid) "Me" else msg.senderName.ifBlank { "Them" }
+            "$who: ${msg.text}"
+        }
+        smartRepliesJob?.cancel()
+        _isLoadingSmartReplies.value = true
+        smartRepliesJob = viewModelScope.launch {
+            satAiRepository.generateSmartReplies(lines)
+                .onSuccess { replies ->
+                    _smartReplies.value = replies
+                }
+                .onFailure {
+                    _smartReplies.value = emptyList()
+                }
+            _isLoadingSmartReplies.value = false
+        }
+    }
+
+    fun dismissSmartReplies() {
+        smartRepliesJob?.cancel()
+        _smartReplies.value = emptyList()
+        _isLoadingSmartReplies.value = false
+    }
+
+    fun transcribeVoiceMessage(message: Message) {
+        val url = message.attachmentUrl?.takeIf { it.isNotBlank() } ?: return
+        if (!inFlightTranscripts.add(message.id)) return
+        _voiceTranscripts.update { it + (message.id to VoiceTranscriptUiState.Loading) }
+        viewModelScope.launch {
+            try {
+                val (bytes, mimeType) = withContext(Dispatchers.IO) {
+                    loadAudioBytesForTranscription(url)
+                }
+                satAiRepository.transcribeAudioMessage(bytes, mimeType)
+                    .onSuccess { transcript ->
+                        _voiceTranscripts.update { it + (message.id to VoiceTranscriptUiState.Ready(transcript)) }
+                    }
+                    .onFailure { err ->
+                        _voiceTranscripts.update {
+                            it + (message.id to VoiceTranscriptUiState.Error(
+                                err.localizedMessage ?: "Couldn't transcribe voice message."
+                            ))
+                        }
+                    }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _voiceTranscripts.update {
+                    it + (message.id to VoiceTranscriptUiState.Error(
+                        e.localizedMessage ?: "Failed to load audio for transcription."
+                    ))
+                }
+            } finally {
+                inFlightTranscripts.remove(message.id)
+            }
+        }
+    }
+
+    private fun loadAudioBytesForTranscription(sourceUrl: String): Pair<ByteArray, String> {
+        if (sourceUrl.startsWith("data:", ignoreCase = true)) {
+            val commaIdx = sourceUrl.indexOf(',')
+            require(commaIdx > 0) { "Invalid audio data URI." }
+            val header = sourceUrl.substring(5, commaIdx)
+            val mime = header.substringBefore(';').ifBlank { "audio/mp4" }
+            val b64 = sourceUrl.substring(commaIdx + 1)
+            return Base64.decode(b64, Base64.DEFAULT) to mime
+        }
+        val conn = (URL(sourceUrl).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15_000
+            readTimeout = 20_000
+            requestMethod = "GET"
+        }
+        return try {
+            val mime = conn.contentType?.substringBefore(';')?.ifBlank { "audio/mp4" } ?: "audio/mp4"
+            val bytes = conn.inputStream.use { it.readBytes() }
+            bytes to mime
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    fun retryPendingMessage(localId: String) {
+        val target = _pendingMessages.value.firstOrNull { it.localId == localId } ?: return
+        _pendingMessages.value = offlineMessageQueue.updateStatus(localId, PendingMessageStatus.QUEUED, null)
+        flushOfflineQueue(onlyLocalId = target.localId)
+    }
+
+    fun removePendingMessage(localId: String) {
+        _pendingMessages.value = offlineMessageQueue.remove(localId)
+    }
+
+    fun flushOfflineQueue(onlyLocalId: String? = null) {
+        val senderName = _userProfile.value?.displayName
+            ?: Firebase.auth.currentUser?.displayName
+            ?: "SAT Member"
+        if (authState.value !is AuthUiState.Authenticated) return
+        if (!isDeviceOnline()) return
+        if (!isFlushingOfflineQueue.compareAndSet(false, true)) return
+
+        viewModelScope.launch {
+            try {
+                val items = offlineMessageQueue.loadAll().filter {
+                    (onlyLocalId == null && it.status == PendingMessageStatus.QUEUED) ||
+                        it.localId == onlyLocalId
+                }
+                for (item in items) {
+                    _pendingMessages.value = offlineMessageQueue.updateStatus(
+                        item.localId,
+                        PendingMessageStatus.SENDING,
+                        null
+                    )
+                    val replyStub = if (!item.replyToId.isNullOrBlank()) {
+                        Message(
+                            id = item.replyToId,
+                            text = item.replyToText.orEmpty(),
+                            senderName = item.replyToSender.orEmpty()
+                        )
+                    } else {
+                        null
+                    }
+                    val result = chatRepository.sendMessage(
+                        chatId = item.chatId,
+                        senderName = senderName,
+                        text = item.text,
+                        type = item.type,
+                        replyTo = replyStub,
+                        disappearingTimerSeconds = item.disappearingTimerSeconds
+                    )
+                    result.onSuccess {
+                        _pendingMessages.value = offlineMessageQueue.remove(item.localId)
+                    }.onFailure { err ->
+                        _pendingMessages.value = offlineMessageQueue.updateStatus(
+                            item.localId,
+                            PendingMessageStatus.FAILED,
+                            err.localizedMessage
+                        )
+                    }
+                }
+            } finally {
+                isFlushingOfflineQueue.set(false)
+            }
+        }
+    }
+
+    private fun isDeviceOnline(): Boolean {
+        val cm = appContext.getSystemService(ConnectivityManager::class.java) ?: return true
+        val activeNetwork = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(activeNetwork) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
+    private fun registerConnectivityCallback() {
+        val cm = appContext.getSystemService(ConnectivityManager::class.java) ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                viewModelScope.launch {
+                    delay(400L)
+                    flushOfflineQueue()
+                }
+            }
+        }
+        runCatching {
+            val request = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            cm.registerNetworkCallback(request, callback)
+            connectivityManager = cm
+            networkCallback = callback
+        }
     }
 
     fun clearChat(chatId: String) {
@@ -1855,7 +2649,14 @@ class MessengerViewModel(
     }
 
     // Status Actions
-    fun postStatus(text: String?, mediaUrl: String?, backgroundColor: String?) {
+    fun postStatus(
+        text: String?,
+        mediaUrl: String?,
+        backgroundColor: String?,
+        scopeType: String = StatusItem.STATUS_SCOPE_PERSONAL,
+        targetId: String? = null,
+        targetName: String? = null
+    ) {
         val trimmedText = text?.trim()?.takeIf { it.isNotBlank() }
         val trimmedMedia = mediaUrl?.trim()?.takeIf { it.isNotBlank() }
         if (trimmedText == null && trimmedMedia == null) {
@@ -1865,9 +2666,58 @@ class MessengerViewModel(
 
         val authUser = Firebase.auth.currentUser
         val current = _userProfile.value
-        if (authUser == null && current == null) {
+        val uid = current?.userId?.takeIf { it.isNotBlank() } ?: authUser?.uid
+        if (uid.isNullOrBlank()) {
             _toastMessage.value = "Please sign in before posting a status."
             return
+        }
+
+        val normalizedScope = when (scopeType.trim().lowercase()) {
+            "group", "subgroup" -> StatusItem.STATUS_SCOPE_GROUP
+            "community" -> StatusItem.STATUS_SCOPE_COMMUNITY
+            "channel" -> StatusItem.STATUS_SCOPE_CHANNEL
+            else -> StatusItem.STATUS_SCOPE_PERSONAL
+        }
+        val cleanTargetId = targetId?.trim()?.takeIf { it.isNotBlank() }
+        var resolvedTargetName = targetName?.trim()?.takeIf { it.isNotBlank() }
+
+        when (normalizedScope) {
+            StatusItem.STATUS_SCOPE_CHANNEL -> {
+                val channel = _channels.value.firstOrNull { it.id == cleanTargetId }
+                if (cleanTargetId == null || channel == null) {
+                    _toastMessage.value = "Select a channel before sharing status."
+                    return
+                }
+                if (channel.creatorId != uid && !channel.adminIds.contains(uid)) {
+                    _toastMessage.value = "Only channel admins can add a channel status."
+                    return
+                }
+                resolvedTargetName = resolvedTargetName ?: channel.name
+            }
+            StatusItem.STATUS_SCOPE_COMMUNITY -> {
+                val community = _communities.value.firstOrNull { it.id == cleanTargetId }
+                if (cleanTargetId == null || community == null) {
+                    _toastMessage.value = "Select a community before sharing status."
+                    return
+                }
+                if (community.creatorId != uid && !community.adminIds.contains(uid)) {
+                    _toastMessage.value = "Only community admins can add a community status."
+                    return
+                }
+                resolvedTargetName = resolvedTargetName ?: community.name
+            }
+            StatusItem.STATUS_SCOPE_GROUP -> {
+                val room = _chats.value.firstOrNull { it.id == cleanTargetId && it.type == "group" }
+                if (cleanTargetId == null || room == null) {
+                    _toastMessage.value = "Select a group or subgroup before sharing status."
+                    return
+                }
+                if (!room.memberIds.contains(uid)) {
+                    _toastMessage.value = "Join this group or subgroup before posting a status."
+                    return
+                }
+                resolvedTargetName = resolvedTargetName ?: room.name?.takeIf { it.isNotBlank() } ?: "Group Room"
+            }
         }
 
         val resolvedName = current?.displayName?.takeIf { it.isNotBlank() }
@@ -1883,10 +2733,19 @@ class MessengerViewModel(
                 userAvatarUrl = resolvedAvatar,
                 text = trimmedText,
                 mediaUrl = trimmedMedia,
-                backgroundColor = backgroundColor
+                backgroundColor = backgroundColor,
+                scopeType = normalizedScope,
+                targetId = cleanTargetId,
+                targetName = resolvedTargetName
             )
             if (result.isSuccess) {
-                _toastMessage.value = "Status updated (expires in 24 hours)."
+                val targetLabel = when (normalizedScope) {
+                    StatusItem.STATUS_SCOPE_CHANNEL -> "${resolvedTargetName ?: "Channel"} status"
+                    StatusItem.STATUS_SCOPE_COMMUNITY -> "${resolvedTargetName ?: "Community"} status"
+                    StatusItem.STATUS_SCOPE_GROUP -> "${resolvedTargetName ?: "Group"} status"
+                    else -> "Status"
+                }
+                _toastMessage.value = "$targetLabel updated (expires in 24 hours)."
             } else {
                 _toastMessage.value = "Failed to post status: ${result.exceptionOrNull()?.localizedMessage}"
             }
@@ -2478,10 +3337,12 @@ class MessengerViewModel(
 
     fun setSatAiMode(mode: SatAiMode) {
         _satAiMode.value = mode
+        persistSatAiSettings()
     }
 
     fun setSatAiWebGrounding(enabled: Boolean) {
         _satAiWebGroundingEnabled.value = enabled
+        persistSatAiSettings()
     }
 
     fun dismissSatAiError() {
@@ -2497,6 +3358,46 @@ class MessengerViewModel(
         lastSatAiBitmap = null
         _satAiMessages.value = emptyList()
         _satAiUiState.value = SatAiUiState.Idle
+        persistSatAiMessages()
+    }
+
+    fun cancelSatAiGeneration() {
+        satAiJob?.cancel()
+        satAiJob = null
+        _satAiUiState.value = SatAiUiState.Idle
+    }
+
+    fun regenerateSatAiResponse(modelMessageId: String) {
+        val current = _satAiMessages.value
+        val modelIndex = current.indexOfFirst { it.id == modelMessageId && it.role == "model" }
+        if (modelIndex <= 0) return
+        val precedingUser = current.subList(0, modelIndex).lastOrNull { it.role == "user" } ?: return
+        val userIndex = current.subList(0, modelIndex).lastIndexOf(precedingUser)
+        val historyBeforeUser = current.take(userIndex)
+        _satAiMessages.value = historyBeforeUser
+        persistSatAiMessages()
+        sendSatAiPrompt(
+            prompt = precedingUser.text,
+            attachedImage = if (userIndex == current.indexOfLast { it.role == "user" }) lastSatAiBitmap else null,
+            attachmentPreviewUri = precedingUser.attachmentPreviewUri
+        )
+    }
+
+    fun editSatAiPrompt(userMessageId: String, newPrompt: String) {
+        val trimmed = newPrompt.trim()
+        if (trimmed.isBlank()) return
+        val current = _satAiMessages.value
+        val userIndex = current.indexOfFirst { it.id == userMessageId && it.role == "user" }
+        if (userIndex < 0) return
+        val originalUserMsg = current[userIndex]
+        val historyBeforeUser = current.take(userIndex)
+        _satAiMessages.value = historyBeforeUser
+        persistSatAiMessages()
+        sendSatAiPrompt(
+            prompt = trimmed,
+            attachedImage = null,
+            attachmentPreviewUri = originalUserMsg.attachmentPreviewUri
+        )
     }
 
     fun retryLastSatAiPrompt() {
@@ -2504,6 +3405,7 @@ class MessengerViewModel(
         val lastUserMsg = currentMessages.lastOrNull { it.role == "user" } ?: return
         val historyBeforeLastUser = currentMessages.dropLastWhile { it.role == "user" }
         _satAiMessages.value = historyBeforeLastUser
+        persistSatAiMessages()
         sendSatAiPrompt(
             prompt = lastUserMsg.text,
             attachedImage = lastSatAiBitmap,
@@ -2532,6 +3434,7 @@ class MessengerViewModel(
         val selectedMode = _satAiMode.value
         val groundingEnabled = _satAiWebGroundingEnabled.value
         _satAiMessages.value = priorHistory + userMessage
+        persistSatAiMessages()
         _satAiUiState.value = SatAiUiState.Loading
 
         satAiJob?.cancel()
@@ -2557,6 +3460,7 @@ class MessengerViewModel(
                         groundingSources = response.groundingSources
                     )
                     _satAiMessages.value = _satAiMessages.value + aiMessage
+                    persistSatAiMessages()
                     _satAiUiState.value = SatAiUiState.Success
                 }.onFailure { err ->
                     val message = err.localizedMessage?.takeIf { it.isNotBlank() }
@@ -2567,6 +3471,111 @@ class MessengerViewModel(
                 throw e
             }
         }
+    }
+
+    private fun loadSatAiSession(uid: String) {
+        val modeId = notificationPrefs.getString("$KEY_SAT_AI_MODE_PREFIX$uid", null)
+        _satAiMode.value = SatAiMode.entries.firstOrNull { it.id == modeId } ?: SatAiMode.SMART
+        _satAiWebGroundingEnabled.value = notificationPrefs.getBoolean("$KEY_SAT_AI_GROUNDING_PREFIX$uid", true)
+
+        val rawJson = notificationPrefs.getString("$KEY_SAT_AI_HISTORY_PREFIX$uid", null)
+        if (rawJson.isNullOrBlank()) {
+            _satAiMessages.value = emptyList()
+            return
+        }
+        val restored = runCatching {
+            val array = JSONArray(rawJson)
+            buildList {
+                for (i in 0 until array.length()) {
+                    val obj = array.optJSONObject(i) ?: continue
+                    val role = obj.optString("role")
+                    val text = obj.optString("text")
+                    if (role.isBlank() || text.isBlank()) continue
+                    val queries = buildList {
+                        val qArr = obj.optJSONArray("webSearchQueries")
+                        if (qArr != null) {
+                            for (qIdx in 0 until qArr.length()) {
+                                val q = qArr.optString(qIdx)
+                                if (q.isNotBlank()) add(q)
+                            }
+                        }
+                    }
+                    val sources = buildList {
+                        val sArr = obj.optJSONArray("groundingSources")
+                        if (sArr != null) {
+                            for (sIdx in 0 until sArr.length()) {
+                                val sObj = sArr.optJSONObject(sIdx) ?: continue
+                                val title = sObj.optString("title")
+                                val uri = sObj.optString("uri")
+                                if (uri.isNotBlank()) {
+                                    add(
+                                        GroundingSource(
+                                            title = title.ifBlank { uri },
+                                            uri = uri,
+                                            domain = sObj.optString("domain").takeIf { it.isNotBlank() }
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    add(
+                        SatAiMessage(
+                            id = obj.optString("id").ifBlank { UUID.randomUUID().toString() },
+                            role = role,
+                            text = text,
+                            modelLabel = obj.optString("modelLabel"),
+                            webSearchQueries = queries,
+                            groundingSources = sources,
+                            timestampMs = obj.optLong("timestampMs", System.currentTimeMillis())
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+        _satAiMessages.value = restored
+    }
+
+    private fun persistSatAiMessages() {
+        val uid = currentObservedUserId ?: return
+        val recent = _satAiMessages.value.takeLast(40)
+        val array = JSONArray()
+        recent.forEach { msg ->
+            val obj = JSONObject().apply {
+                put("id", msg.id)
+                put("role", msg.role)
+                put("text", msg.text)
+                put("modelLabel", msg.modelLabel)
+                put("timestampMs", msg.timestampMs)
+                put("webSearchQueries", JSONArray(msg.webSearchQueries))
+                put(
+                    "groundingSources",
+                    JSONArray().apply {
+                        msg.groundingSources.forEach { src ->
+                            put(
+                                JSONObject().apply {
+                                    put("title", src.title)
+                                    put("uri", src.uri)
+                                    src.domain?.let { put("domain", it) }
+                                }
+                            )
+                        }
+                    }
+                )
+            }
+            array.put(obj)
+        }
+        notificationPrefs.edit()
+            .putString("$KEY_SAT_AI_HISTORY_PREFIX$uid", array.toString())
+            .apply()
+    }
+
+    private fun persistSatAiSettings() {
+        val uid = currentObservedUserId ?: return
+        notificationPrefs.edit()
+            .putString("$KEY_SAT_AI_MODE_PREFIX$uid", _satAiMode.value.id)
+            .putBoolean("$KEY_SAT_AI_GROUNDING_PREFIX$uid", _satAiWebGroundingEnabled.value)
+            .apply()
     }
 
     fun checkForAppUpdates(userInitiated: Boolean = true) {
@@ -3275,21 +4284,36 @@ class MessengerViewModel(
         }
     }
 
-    private fun startRingTimeout(callId: String) {
+    private fun startRingTimeout(
+        callId: String,
+        timeoutMs: Long = CallSession.CALL_NO_RESPONSE_TIMEOUT_MS
+    ) {
         callRingTimeoutJob?.cancel()
         callRingTimeoutJob = viewModelScope.launch {
-            delay(45_000L)
+            delay(timeoutMs.coerceAtLeast(0L))
             val active = _activeCall.value
             if (active != null && active.id == callId && active.resolvedStatus() == CallStatus.RINGING) {
-                val uid = authRepository.getCurrentUser()?.uid ?: ""
-                val title = active.displayTitle(uid)
-                cleanupActiveCallMediaSession()
-                appNotificationManager.cancelCallNotification(callId)
-                _activeCall.value = null
-                callRepository.endCall(callId, CallStatus.MISSED, 0)
-                _toastMessage.value = "No answer from $title."
+                endCallForNoResponse(active)
             }
         }
+    }
+
+    private suspend fun endCallForNoResponse(active: CallSession) {
+        val uid = authRepository.getCurrentUser()?.uid ?: ""
+        val title = active.displayTitle(uid)
+        cleanupActiveCallMediaSession()
+        appNotificationManager.cancelCallNotification(active.id)
+        _activeCall.value = null
+        if (active.isGroupOrCommunityCall()) {
+            callRepository.leaveOrEndGroupCall(
+                callId = active.id,
+                call = active,
+                durationSeconds = 0
+            )
+        } else {
+            callRepository.endCall(active.id, CallStatus.MISSED, 0)
+        }
+        _toastMessage.value = "Call ended after 5 minutes with no response from $title."
     }
 
     private fun reconcileIncomingAndActiveCalls(uid: String, list: List<CallSession>) {
@@ -3317,13 +4341,22 @@ class MessengerViewModel(
                 _activeCall.value = null
                 if (remoteStatus == CallStatus.DECLINED && currentActive.callerId == uid) {
                     _toastMessage.value = "$title declined the call."
+                } else if (remoteStatus == CallStatus.MISSED && currentActive.callerId == uid) {
+                    _toastMessage.value = "Call ended after 5 minutes with no response from $title."
                 } else if (remoteStatus == CallStatus.ENDED && updated.endedBy != uid) {
                     _toastMessage.value = "$title ended the call."
                 }
+            } else if (updated.resolvedStatus() == CallStatus.RINGING && updated.hasExceededNoResponseTimeout()) {
+                viewModelScope.launch {
+                    endCallForNoResponse(updated)
+                }
             } else {
                 _activeCall.value = updated
-                if (updated.resolvedStatus() == CallStatus.ACTIVE) {
+                if (updated.resolvedStatus() == CallStatus.RINGING && callRingTimeoutJob == null) {
+                    startRingTimeout(updated.id, updated.remainingNoResponseTimeoutMs())
+                } else if (updated.resolvedStatus() == CallStatus.ACTIVE) {
                     callRingTimeoutJob?.cancel()
+                    callRingTimeoutJob = null
                     callMediaController.stopRingtones()
                     if (updated.callerId == uid &&
                         !updated.answerSdp.isNullOrBlank() &&
@@ -3338,7 +4371,9 @@ class MessengerViewModel(
 
         val activeId = _activeCall.value?.id
         val ringingIncoming = list.firstOrNull {
-            it.shouldRingFor(uid) && it.id != activeId
+            it.shouldRingFor(uid) &&
+                !it.hasExceededNoResponseTimeout() &&
+                it.id != activeId
         }
 
         if (_activeCall.value == null && ringingIncoming != null) {
@@ -3445,6 +4480,13 @@ class MessengerViewModel(
                 SatBackgroundSyncService.startIfAllowed(appContext)
             }
         }
+        liveTranslationJob?.cancel()
+        smartRepliesJob?.cancel()
+        chatSummaryJob?.cancel()
+        liveTranslationManager.stopSession()
+        networkCallback?.let { cb ->
+            runCatching { connectivityManager?.unregisterNetworkCallback(cb) }
+        }
         callMediaController.release()
         contactDiscoveryService.stopObservingContacts()
         super.onCleared()
@@ -3455,6 +4497,9 @@ class MessengerViewModel(
         const val KEY_SYSTEM_NOTIFICATIONS_ENABLED = "system_notifications_enabled"
         const val KEY_DISMISSED_UPDATE_TAG = "dismissed_update_tag"
         const val KEY_PINNED_CHATS_PREFIX = "pinned_chat_ids_"
+        const val KEY_SAT_AI_HISTORY_PREFIX = "sat_ai_history_"
+        const val KEY_SAT_AI_MODE_PREFIX = "sat_ai_mode_"
+        const val KEY_SAT_AI_GROUNDING_PREFIX = "sat_ai_grounding_"
         const val FCM_TOPIC_ANNOUNCEMENTS = "sat_announcements"
     }
 }

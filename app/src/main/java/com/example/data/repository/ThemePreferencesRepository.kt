@@ -3,6 +3,7 @@ package com.example.data.repository
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -19,6 +20,35 @@ import java.io.IOException
 private val Context.satThemePreferencesDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "sat_theme_preferences"
 )
+
+data class SupportedLanguage(
+    val code: String,
+    val displayName: String,
+    val nativeName: String
+)
+
+val SUPPORTED_LANGUAGES: List<SupportedLanguage> = listOf(
+    SupportedLanguage("en", "English", "English"),
+    SupportedLanguage("es", "Spanish", "Español"),
+    SupportedLanguage("fr", "French", "Français"),
+    SupportedLanguage("pt", "Portuguese", "Português"),
+    SupportedLanguage("de", "German", "Deutsch"),
+    SupportedLanguage("zh", "Chinese", "中文"),
+    SupportedLanguage("ar", "Arabic", "العربية"),
+    SupportedLanguage("hi", "Hindi", "हिन्दी"),
+    SupportedLanguage("ja", "Japanese", "日本語"),
+    SupportedLanguage("ko", "Korean", "한국어"),
+    SupportedLanguage("sn", "Shona", "chiShona"),
+    SupportedLanguage("nd", "Ndebele", "isiNdebele"),
+    SupportedLanguage("sw", "Swahili", "Kiswahili"),
+    SupportedLanguage("it", "Italian", "Italiano"),
+    SupportedLanguage("ru", "Russian", "Русский")
+)
+
+fun findSupportedLanguageByCode(code: String?): SupportedLanguage {
+    return SUPPORTED_LANGUAGES.firstOrNull { it.code.equals(code, ignoreCase = true) }
+        ?: SUPPORTED_LANGUAGES.first()
+}
 
 class ThemePreferencesRepository(
     private val dataStore: DataStore<Preferences>
@@ -73,6 +103,30 @@ class ThemePreferencesRepository(
             ChatMessageAnimationStyle.fromStorageKey(preferences[KEY_CHAT_MESSAGE_ANIMATION])
         }
 
+    val preferredLanguageCodeFlow: Flow<String> = dataStore.data
+        .catch { exception ->
+            if (exception is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw exception
+            }
+        }
+        .map { preferences ->
+            findSupportedLanguageByCode(preferences[KEY_PREFERRED_LANGUAGE_CODE]).code
+        }
+
+    val autoTranslateMessagesFlow: Flow<Boolean> = dataStore.data
+        .catch { exception ->
+            if (exception is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw exception
+            }
+        }
+        .map { preferences ->
+            preferences[KEY_AUTO_TRANSLATE_MESSAGES] ?: false
+        }
+
     suspend fun setThemeMode(mode: ThemeMode) {
         dataStore.edit { preferences ->
             preferences[KEY_THEME_MODE] = mode.storageKey
@@ -114,6 +168,19 @@ class ThemePreferencesRepository(
         }
     }
 
+    suspend fun setPreferredLanguageCode(code: String) {
+        val safeCode = findSupportedLanguageByCode(code).code
+        dataStore.edit { preferences ->
+            preferences[KEY_PREFERRED_LANGUAGE_CODE] = safeCode
+        }
+    }
+
+    suspend fun setAutoTranslateMessages(enabled: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[KEY_AUTO_TRANSLATE_MESSAGES] = enabled
+        }
+    }
+
     private fun parsePerChatMap(raw: String?): Map<String, ChatThemeConfig> {
         if (raw.isNullOrBlank()) return emptyMap()
         return try {
@@ -146,5 +213,7 @@ class ThemePreferencesRepository(
         val KEY_DEFAULT_CHAT_THEME = stringPreferencesKey("default_chat_theme")
         val KEY_PER_CHAT_THEMES = stringPreferencesKey("per_chat_themes")
         val KEY_CHAT_MESSAGE_ANIMATION = stringPreferencesKey("chat_message_animation")
+        val KEY_PREFERRED_LANGUAGE_CODE = stringPreferencesKey("preferred_language_code")
+        val KEY_AUTO_TRANSLATE_MESSAGES = booleanPreferencesKey("auto_translate_messages")
     }
 }

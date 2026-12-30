@@ -22,6 +22,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -44,21 +45,31 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Report
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -137,6 +148,7 @@ fun MessageBubble(
     registeredUsers: List<UserProfile> = emptyList(),
     onReply: () -> Unit = {},
     onCopy: () -> Unit = {},
+    onEdit: () -> Unit = {},
     onDelete: () -> Unit = {},
     onReport: () -> Unit = {},
     onReact: (String) -> Unit = {},
@@ -152,6 +164,18 @@ fun MessageBubble(
     outgoingTextColor: Color? = null,
     incomingBubbleColor: Color? = null,
     incomingTextColor: Color? = null,
+    onVotePoll: ((Int) -> Unit)? = null,
+    onClosePoll: (() -> Unit)? = null,
+    translationState: MessageTranslationUiState? = null,
+    preferredLanguageName: String = "English",
+    onTranslate: (() -> Unit)? = null,
+    onToggleShowOriginal: (() -> Unit)? = null,
+    onShowMessageInfo: (() -> Unit)? = null,
+    onPin: (() -> Unit)? = null,
+    isPinnedMessage: Boolean = false,
+    readReceiptsEnabled: Boolean = true,
+    voiceTranscriptState: VoiceTranscriptUiState? = null,
+    onTranscribeAudio: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -233,12 +257,13 @@ fun MessageBubble(
 
     val alignment = if (isOutgoing) Alignment.CenterEnd else Alignment.CenterStart
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 8.dp, vertical = 3.dp),
         contentAlignment = alignment
     ) {
+        val bubbleMaxWidth = responsiveBubbleMaxWidth(maxWidth)
         Box {
             Card(
                 colors = CardDefaults.cardColors(containerColor = bubbleColor),
@@ -248,7 +273,7 @@ fun MessageBubble(
                     defaultElevation = if (isBorderlessSticker) 0.dp else if (isOutgoing) 1.5.dp else 0.5.dp
                 ),
                 modifier = Modifier
-                    .widthIn(min = 80.dp, max = 320.dp)
+                    .widthIn(min = 80.dp, max = bubbleMaxWidth)
                     .combinedClickable(
                         onClick = {},
                         onLongClick = { showActionMenu = true }
@@ -822,6 +847,135 @@ fun MessageBubble(
                                 }
                             }
                         }
+
+                        // Voice Message AI Transcription Control / Result
+                        if (!message.attachmentUrl.isNullOrBlank() && onTranscribeAudio != null) {
+                            when (voiceTranscriptState) {
+                                null -> {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .padding(top = 2.dp, bottom = 2.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .minimumInteractiveComponentSize()
+                                            .clickable { onTranscribeAudio() }
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                            .testTag("transcribe_audio_${message.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.AutoAwesome,
+                                            contentDescription = stringResource(R.string.voice_transcribe_action),
+                                            tint = if (isOutgoing) Color.White.copy(alpha = 0.9f) else SatElectricBlue,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = stringResource(R.string.voice_transcribe_action),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isOutgoing) Color.White.copy(alpha = 0.9f) else SatElectricBlue
+                                        )
+                                    }
+                                }
+
+                                is VoiceTranscriptUiState.Loading -> {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                                    ) {
+                                        CircularProgressIndicator(
+                                            strokeWidth = 1.5.dp,
+                                            color = if (isOutgoing) Color.White else SatElectricBlue,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = stringResource(R.string.voice_transcribing),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = secondaryTextColor
+                                        )
+                                    }
+                                }
+
+                                is VoiceTranscriptUiState.Ready -> {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (isOutgoing) Color.Black.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 4.dp, bottom = 2.dp)
+                                            .testTag("voice_transcript_${message.id}")
+                                    ) {
+                                        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                                            Text(
+                                                text = stringResource(R.string.voice_transcript_label),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isOutgoing) Color.White.copy(alpha = 0.8f) else SatTeal
+                                            )
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                            Text(
+                                                text = voiceTranscriptState.transcript,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = textColor
+                                            )
+                                        }
+                                    }
+                                }
+
+                                is VoiceTranscriptUiState.Error -> {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                                            .minimumInteractiveComponentSize()
+                                            .clickable { onTranscribeAudio() }
+                                            .testTag("voice_transcript_retry_${message.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Refresh,
+                                            contentDescription = "Retry transcription",
+                                            tint = secondaryTextColor,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = voiceTranscriptState.message,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = secondaryTextColor
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Rich Media: Poll Card
+                    if (message.type == "poll" && !message.deleted) {
+                        PollCardContent(
+                            message = message,
+                            currentUserId = currentUserId,
+                            isOutgoing = isOutgoing,
+                            textColor = textColor,
+                            secondaryTextColor = secondaryTextColor,
+                            questionText = buildSearchHighlightedText(
+                                source = message.pollQuestion?.takeIf { it.isNotBlank() } ?: message.text,
+                                query = highlightQuery,
+                                highlightBackground = Color(0xFFFFD54F).copy(alpha = 0.9f),
+                                highlightTextColor = Color.Black
+                            ),
+                            optionTextBuilder = { option ->
+                                buildSearchHighlightedText(
+                                    source = option,
+                                    query = highlightQuery,
+                                    highlightBackground = Color(0xFFFFD54F).copy(alpha = 0.9f),
+                                    highlightTextColor = Color.Black
+                                )
+                            },
+                            onVoteOption = { index -> onVotePoll?.invoke(index) },
+                            onClosePoll = { onClosePoll?.invoke() }
+                        )
                     }
 
                     // Message Body Text (Or Deleted Tombstone)
@@ -844,7 +998,8 @@ fun MessageBubble(
                                 fontStyle = FontStyle.Italic
                             )
                         }
-                    } else if (message.text.isNotBlank() &&
+                    } else if (message.type != "poll" &&
+                        message.text.isNotBlank() &&
                         (message.type != "file" || message.fileName != message.text) &&
                         (message.type != "audio" || message.text != "Voice message")
                     ) {
@@ -857,6 +1012,18 @@ fun MessageBubble(
                             ),
                             style = MaterialTheme.typography.bodyMedium,
                             color = textColor
+                        )
+                    }
+
+                    if (!message.deleted && message.type != "poll" && translationState != null) {
+                        MessageTranslationInlineBlock(
+                            messageId = message.id,
+                            state = translationState,
+                            isOutgoing = isOutgoing,
+                            textColor = textColor,
+                            secondaryTextColor = secondaryTextColor,
+                            onToggleShowOriginal = { onToggleShowOriginal?.invoke() },
+                            onRetry = { onTranslate?.invoke() }
                         )
                     }
 
@@ -873,6 +1040,16 @@ fun MessageBubble(
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                if (message.edited && !message.deleted) {
+                                    Text(
+                                        text = "Edited • ",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontSize = 10.sp,
+                                        fontStyle = FontStyle.Italic,
+                                        color = Color.White.copy(alpha = 0.85f),
+                                        modifier = Modifier.testTag("message_edited_badge_${message.id}")
+                                    )
+                                }
                                 Text(
                                     text = formatBubbleTime(message.createdAt?.toDate()),
                                     style = MaterialTheme.typography.labelSmall,
@@ -880,13 +1057,30 @@ fun MessageBubble(
                                     color = Color.White.copy(alpha = 0.9f)
                                 )
                                 if (isOutgoing) {
-                                    val isSeenByOthers = message.readBy.filterKeys { it != message.senderId }.values.any { it } || message.status == "read"
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    MessageStatusIndicator(
-                                        status = message.status,
-                                        isOutgoing = true,
-                                        isRead = isSeenByOthers
-                                    )
+                                    val showReceiptRead = isGroup || readReceiptsEnabled
+                                    val rawStatus = message.resolvedDeliveryStatus()
+                                    val resolvedStatus = if (!showReceiptRead && rawStatus == "read") "delivered" else rawStatus
+                                    val isSeenByOthers = showReceiptRead && rawStatus == "read"
+                                    Spacer(modifier = Modifier.width(2.dp))
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .then(
+                                                if (onShowMessageInfo != null) {
+                                                    Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .clickable { onShowMessageInfo() }
+                                                } else Modifier
+                                            )
+                                            .testTag("message_ticks_${message.id}")
+                                    ) {
+                                        MessageStatusIndicator(
+                                            status = resolvedStatus,
+                                            isOutgoing = true,
+                                            isRead = isSeenByOthers
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -895,6 +1089,16 @@ fun MessageBubble(
                             modifier = Modifier.align(Alignment.End),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            if (message.edited && !message.deleted) {
+                                Text(
+                                    text = "Edited • ",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontSize = 10.sp,
+                                    fontStyle = FontStyle.Italic,
+                                    color = secondaryTextColor,
+                                    modifier = Modifier.testTag("message_edited_badge_${message.id}")
+                                )
+                            }
                             Text(
                                 text = formatBubbleTime(message.createdAt?.toDate()),
                                 style = MaterialTheme.typography.labelSmall,
@@ -902,14 +1106,31 @@ fun MessageBubble(
                                 color = secondaryTextColor
                             )
                             if (isOutgoing) {
-                                val isSeenByOthers = message.readBy.filterKeys { it != message.senderId }.values.any { it } || message.status == "read"
-                                Spacer(modifier = Modifier.width(4.dp))
-                                MessageStatusIndicator(
-                                    status = message.status,
-                                    isOutgoing = true,
-                                    isRead = isSeenByOthers,
-                                    outgoingContentColor = if (isOutgoingLightInkSurface) textColor else Color.White
-                                )
+                                val showReceiptRead = isGroup || readReceiptsEnabled
+                                val rawStatus = message.resolvedDeliveryStatus()
+                                val resolvedStatus = if (!showReceiptRead && rawStatus == "read") "delivered" else rawStatus
+                                val isSeenByOthers = showReceiptRead && rawStatus == "read"
+                                Spacer(modifier = Modifier.width(2.dp))
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .then(
+                                            if (onShowMessageInfo != null) {
+                                                Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .clickable { onShowMessageInfo() }
+                                            } else Modifier
+                                        )
+                                        .testTag("message_ticks_${message.id}")
+                                ) {
+                                    MessageStatusIndicator(
+                                        status = resolvedStatus,
+                                        isOutgoing = true,
+                                        isRead = isSeenByOthers,
+                                        outgoingContentColor = if (isOutgoingLightInkSurface) textColor else Color.White
+                                    )
+                                }
                             }
                         }
                     }
@@ -1088,19 +1309,53 @@ fun MessageBubble(
                 }
 
                 if (isOutgoing) {
-                    val readCount = message.readBy.count { it.key != message.senderId && it.value }
+                    val showReceiptRead = isGroup || readReceiptsEnabled
+                    val readCount = if (showReceiptRead) message.readRecipientIds().size else 0
+                    val deliveredCount = message.deliveredRecipientIds().size
+                    val receiptLabel = when {
+                        readCount > 0 -> "Message info • Read ($readCount)"
+                        deliveredCount > 0 -> "Message info • Delivered"
+                        message.status == "delivered" || (!showReceiptRead && message.status == "read") -> "Message info • Delivered"
+                        showReceiptRead && message.status == "read" -> "Message info • Read"
+                        else -> "Message info • Sent"
+                    }
                     DropdownMenuItem(
-                        text = {
-                            Text(if (readCount > 0) "Seen by $readCount participant${if (readCount > 1) "s" else ""}" else "Not seen yet")
-                        },
+                        text = { Text(receiptLabel) },
                         leadingIcon = {
                             Icon(
-                                imageVector = Icons.Default.DoneAll,
-                                contentDescription = null,
-                                tint = if (readCount > 0) SatTeal else SatSlate400
+                                imageVector = if (readCount > 0 || deliveredCount > 0 || message.status != "sent") {
+                                    Icons.Default.DoneAll
+                                } else {
+                                    Icons.Default.Done
+                                },
+                                contentDescription = "Message info",
+                                tint = if (readCount > 0 || (showReceiptRead && message.status == "read")) SatTeal else SatSlate400
                             )
                         },
-                        onClick = { showActionMenu = false }
+                        onClick = {
+                            showActionMenu = false
+                            onShowMessageInfo?.invoke()
+                        },
+                        modifier = Modifier.testTag("message_info_action_${message.id}")
+                    )
+                }
+
+                if (!message.deleted && onPin != null) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                if (isPinnedMessage) stringResource(R.string.unpin_message_action)
+                                else stringResource(R.string.pin_message_action)
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(imageVector = Icons.Default.PushPin, contentDescription = null, tint = SatTeal)
+                        },
+                        onClick = {
+                            showActionMenu = false
+                            onPin.invoke()
+                        },
+                        modifier = Modifier.testTag("pin_message_action_${message.id}")
                     )
                 }
 
@@ -1125,6 +1380,69 @@ fun MessageBubble(
                         onCopy()
                     }
                 )
+
+                val canTranslateMessage = !message.deleted &&
+                    message.type != "poll" &&
+                    message.text.isNotBlank() &&
+                    onTranslate != null
+                if (canTranslateMessage) {
+                    val isTranslatedShowing = translationState is MessageTranslationUiState.Translated && !translationState.showOriginal
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                if (isTranslatedShowing) {
+                                    stringResource(R.string.translate_show_original)
+                                } else {
+                                    stringResource(R.string.translate_message_to, preferredLanguageName)
+                                }
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(imageVector = Icons.Default.Translate, contentDescription = null, tint = SatElectricBlue)
+                        },
+                        onClick = {
+                            showActionMenu = false
+                            if (translationState is MessageTranslationUiState.Translated && onToggleShowOriginal != null) {
+                                onToggleShowOriginal()
+                            } else {
+                                onTranslate.invoke()
+                            }
+                        },
+                        modifier = Modifier.testTag("translate_message_action_${message.id}")
+                    )
+                }
+
+                if (isOutgoing && message.type == "poll" && !message.pollClosed && !message.deleted && onClosePoll != null) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.poll_close_action)) },
+                        leadingIcon = {
+                            Icon(imageVector = Icons.Default.Lock, contentDescription = null, tint = SatElectricBlue)
+                        },
+                        onClick = {
+                            showActionMenu = false
+                            onClosePoll()
+                        },
+                        modifier = Modifier.testTag("close_poll_action_${message.id}")
+                    )
+                }
+
+                val canEditMessage = isOutgoing &&
+                    !message.deleted &&
+                    message.type in listOf("text", "image", "video", "file") &&
+                    message.text.isNotBlank()
+                if (canEditMessage) {
+                    DropdownMenuItem(
+                        text = { Text("Edit Message") },
+                        leadingIcon = {
+                            Icon(imageVector = Icons.Default.Edit, contentDescription = null, tint = SatElectricBlue)
+                        },
+                        onClick = {
+                            showActionMenu = false
+                            onEdit()
+                        },
+                        modifier = Modifier.testTag("edit_message_action_${message.id}")
+                    )
+                }
 
                 if (isOutgoing && !message.deleted) {
                     DropdownMenuItem(
@@ -1164,6 +1482,7 @@ fun MessageBubble(
                 tonalElevation = 6.dp,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .widthIn(max = 520.dp)
                     .padding(horizontal = 8.dp)
             ) {
                 Column(modifier = Modifier.padding(18.dp)) {
@@ -1232,6 +1551,7 @@ fun MessageBubble(
                 tonalElevation = 6.dp,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .widthIn(max = 520.dp)
                     .padding(horizontal = 8.dp)
             ) {
                 Column(modifier = Modifier.padding(18.dp)) {

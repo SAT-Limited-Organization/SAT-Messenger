@@ -276,6 +276,8 @@ class AppNotificationManager(private val context: Context) {
         return try {
             NotificationManagerCompat.from(context).notify(notifId, notification)
             true
+        } catch (_: SecurityException) {
+            false
         } catch (_: Exception) {
             false
         }
@@ -334,6 +336,8 @@ class AppNotificationManager(private val context: Context) {
         return try {
             NotificationManagerCompat.from(context).notify(notifId, notification)
             true
+        } catch (_: SecurityException) {
+            false
         } catch (_: Exception) {
             false
         }

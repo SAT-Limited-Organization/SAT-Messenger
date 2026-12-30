@@ -1558,3 +1558,475 @@ test("Self-chat & Admin-only Group/Community Settings Editing", async () => {
   );
 });
 
+test("Message editing: only sender can edit non-deleted message text, non-sender cannot", async () => {
+  const pastDate = new Date(Date.now() - 2000);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await db.collection("chats").doc("chat_edit_1").set({
+      id: "chat_edit_1",
+      type: "direct",
+      memberIds: [ALICE_UID, BOB_UID],
+      lastMessageText: "Original message",
+      createdAt: pastDate,
+      updatedAt: pastDate,
+      lastTimestamp: pastDate,
+    });
+    await db.collection("chats").doc("chat_edit_1").collection("messages").doc("msg_edit_1").set({
+      id: "msg_edit_1",
+      chatId: "chat_edit_1",
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      text: "Original message",
+      type: "text",
+      memberIds: [ALICE_UID, BOB_UID],
+      deleted: false,
+      edited: false,
+      createdAt: pastDate,
+    });
+    await db.collection("chats").doc("chat_edit_1").collection("messages").doc("msg_deleted_1").set({
+      id: "msg_deleted_1",
+      chatId: "chat_edit_1",
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      text: "This message was deleted",
+      type: "text",
+      memberIds: [ALICE_UID, BOB_UID],
+      deleted: true,
+      edited: false,
+      createdAt: pastDate,
+    });
+    await db.collection("chatRooms").doc("room_edit_1").set({
+      id: "room_edit_1",
+      name: "Engineering",
+      memberIds: [ALICE_UID, BOB_UID],
+      adminIds: [ALICE_UID],
+      createdBy: ALICE_UID,
+      createdAt: pastDate,
+      updatedAt: pastDate,
+      lastTimestamp: pastDate,
+    });
+    await db.collection("chatRooms").doc("room_edit_1").collection("messages").doc("room_msg_1").set({
+      id: "room_msg_1",
+      chatId: "room_edit_1",
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      text: "Initial room update",
+      type: "text",
+      memberIds: [ALICE_UID, BOB_UID],
+      deleted: false,
+      createdAt: pastDate,
+    });
+  });
+
+  // Other chat member Bob cannot edit Alice's direct message
+  await assertFails(
+    bobDb.collection("chats").doc("chat_edit_1").collection("messages").doc("msg_edit_1").update({
+      text: "Bob hijacked text",
+      edited: true,
+      editedAt: new Date(),
+    })
+  );
+
+  // Other chat member Bob can still react to Alice's message
+  await assertSucceeds(
+    bobDb.collection("chats").doc("chat_edit_1").collection("messages").doc("msg_edit_1").update({
+      reactions: { [BOB_UID]: "👍" },
+    })
+  );
+
+  // Sender Alice cannot set empty text when editing
+  await assertFails(
+    aliceDb.collection("chats").doc("chat_edit_1").collection("messages").doc("msg_edit_1").update({
+      text: "",
+      edited: true,
+      editedAt: new Date(),
+    })
+  );
+
+  // Sender Alice cannot edit an already deleted message
+  await assertFails(
+    aliceDb.collection("chats").doc("chat_edit_1").collection("messages").doc("msg_deleted_1").update({
+      text: "Revived",
+      edited: true,
+      editedAt: new Date(),
+    })
+  );
+
+  // Sender Alice CAN edit her direct message
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_edit_1").collection("messages").doc("msg_edit_1").update({
+      text: "Edited message text",
+      edited: true,
+      editedAt: new Date(),
+    })
+  );
+
+  // Other group member Bob cannot edit Alice's group room message
+  await assertFails(
+    bobDb.collection("chatRooms").doc("room_edit_1").collection("messages").doc("room_msg_1").update({
+      text: "Unauthorized group edit",
+      edited: true,
+      editedAt: new Date(),
+    })
+  );
+
+  // Sender Alice CAN edit her group room message
+  await assertSucceeds(
+    aliceDb.collection("chatRooms").doc("room_edit_1").collection("messages").doc("room_msg_1").update({
+      text: "Updated room update",
+      edited: true,
+      editedAt: new Date(),
+    })
+  );
+});
+
+test("Polls: creation, single/multi voting, UID isolation, creator close, and non-member rejection", async () => {
+  const pastDate = new Date(Date.now() - 2000);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await db.collection("chats").doc("chat_poll_1").set({
+      id: "chat_poll_1",
+      type: "direct",
+      memberIds: [ALICE_UID, BOB_UID],
+      lastMessageText: "Conversation started",
+      createdAt: pastDate,
+      updatedAt: pastDate,
+      lastTimestamp: pastDate,
+    });
+    await db.collection("chatRooms").doc("room_poll_1").set({
+      id: "room_poll_1",
+      name: "SAT Mission Planning",
+      memberIds: [ALICE_UID, BOB_UID],
+      adminIds: [ALICE_UID],
+      createdBy: ALICE_UID,
+      createdAt: pastDate,
+      updatedAt: pastDate,
+      lastTimestamp: pastDate,
+    });
+  });
+
+  // Invalid poll (<2 options) fails
+  await assertFails(
+    aliceDb.collection("chats").doc("chat_poll_1").collection("messages").doc("poll_bad").set({
+      id: "poll_bad",
+      chatId: "chat_poll_1",
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      text: "Only one option?",
+      type: "poll",
+      pollQuestion: "Only one option?",
+      pollOptions: ["Yes"],
+      pollVotes: {},
+      pollAllowMultiple: false,
+      pollClosed: false,
+      memberIds: [ALICE_UID, BOB_UID],
+      deleted: false,
+      createdAt: pastDate,
+    })
+  );
+
+  // Valid single-choice poll in direct chat succeeds
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_poll_1").collection("messages").doc("poll_single").set({
+      id: "poll_single",
+      chatId: "chat_poll_1",
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      text: "Launch window?",
+      type: "poll",
+      pollQuestion: "Launch window?",
+      pollOptions: ["09:00 UTC", "14:00 UTC", "18:00 UTC"],
+      pollVotes: {},
+      pollAllowMultiple: false,
+      pollClosed: false,
+      status: "sent",
+      readBy: { [ALICE_UID]: true },
+      reactions: {},
+      memberIds: [ALICE_UID, BOB_UID],
+      deleted: false,
+      createdAt: pastDate,
+    })
+  );
+
+  // Member Bob can cast a single vote on poll_single
+  await assertSucceeds(
+    bobDb.collection("chats").doc("chat_poll_1").collection("messages").doc("poll_single").update({
+      [`pollVotes.${BOB_UID}`]: ["1"],
+    })
+  );
+
+  // Member Bob cannot cast multiple votes on single-choice poll_single
+  await assertFails(
+    bobDb.collection("chats").doc("chat_poll_1").collection("messages").doc("poll_single").update({
+      [`pollVotes.${BOB_UID}`]: ["0", "1"],
+    })
+  );
+
+  // Member Bob cannot tamper with Alice's vote map key
+  await assertFails(
+    bobDb.collection("chats").doc("chat_poll_1").collection("messages").doc("poll_single").update({
+      [`pollVotes.${ALICE_UID}`]: ["2"],
+    })
+  );
+
+  // Non-member Charlie cannot vote
+  await assertFails(
+    charlieDb.collection("chats").doc("chat_poll_1").collection("messages").doc("poll_single").update({
+      [`pollVotes.${CHARLIE_UID}`]: ["0"],
+    })
+  );
+
+  // Poll question/options cannot be mutated after creation
+  await assertFails(
+    aliceDb.collection("chats").doc("chat_poll_1").collection("messages").doc("poll_single").update({
+      pollQuestion: "Changed question?",
+    })
+  );
+
+  // Poll cannot be text-edited like a plain text message
+  await assertFails(
+    aliceDb.collection("chats").doc("chat_poll_1").collection("messages").doc("poll_single").update({
+      text: "Edited poll",
+      edited: true,
+      editedAt: new Date(),
+    })
+  );
+
+  // Non-creator Bob cannot close Alice's poll
+  await assertFails(
+    bobDb.collection("chats").doc("chat_poll_1").collection("messages").doc("poll_single").update({
+      pollClosed: true,
+    })
+  );
+
+  // Creator Alice CAN close poll_single
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_poll_1").collection("messages").doc("poll_single").update({
+      pollClosed: true,
+    })
+  );
+
+  // Voting after poll is closed fails
+  await assertFails(
+    aliceDb.collection("chats").doc("chat_poll_1").collection("messages").doc("poll_single").update({
+      [`pollVotes.${ALICE_UID}`]: ["0"],
+    })
+  );
+
+  // Group chat room multi-choice poll creation & multi-vote succeeds
+  await assertSucceeds(
+    aliceDb.collection("chatRooms").doc("room_poll_1").collection("messages").doc("poll_multi").set({
+      id: "poll_multi",
+      chatId: "room_poll_1",
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      text: "Topics for standup?",
+      type: "poll",
+      pollQuestion: "Topics for standup?",
+      pollOptions: ["Orbital Link", "Security", "UI Polish"],
+      pollVotes: {},
+      pollAllowMultiple: true,
+      pollClosed: false,
+      status: "sent",
+      readBy: { [ALICE_UID]: true },
+      reactions: {},
+      memberIds: [ALICE_UID, BOB_UID],
+      deleted: false,
+      createdAt: pastDate,
+    })
+  );
+
+  await assertSucceeds(
+    bobDb.collection("chatRooms").doc("room_poll_1").collection("messages").doc("poll_multi").update({
+      [`pollVotes.${BOB_UID}`]: ["0", "2"],
+    })
+  );
+});
+
+test("Scoped statuses: channel & community admin-only, subgroup/group open to all members, non-member denied", async () => {
+  const pastDate = new Date(Date.now() - 1000);
+  const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await db.collection("chatRooms").doc("sub_room_1").set({
+      id: "sub_room_1",
+      name: "Flight Ops Subgroup",
+      memberIds: [ALICE_UID, BOB_UID],
+      adminIds: [ALICE_UID],
+      createdBy: ALICE_UID,
+      createdAt: pastDate,
+      updatedAt: pastDate,
+    });
+    await db.collection("communities").doc("comm_status_1").set({
+      id: "comm_status_1",
+      name: "SAT Engineering",
+      creatorId: ALICE_UID,
+      adminIds: [ALICE_UID],
+      memberIds: [ALICE_UID, BOB_UID],
+      subgroupChatIds: ["sub_room_1"],
+      createdAt: pastDate,
+      updatedAt: pastDate,
+    });
+    await db.collection("channels").doc("chan_status_1").set({
+      id: "chan_status_1",
+      name: "SAT Announcements",
+      category: "News",
+      isPublic: true,
+      allowFollowerPosts: false,
+      allowReactions: true,
+      creatorId: ALICE_UID,
+      adminIds: [ALICE_UID],
+      subscriberIds: [ALICE_UID, BOB_UID],
+      followerCount: 2,
+      createdAt: pastDate,
+      updatedAt: pastDate,
+    });
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+
+  // Subgroup/group status: non-admin member Bob CAN post
+  await assertSucceeds(
+    bobDb.collection("statuses").doc("grp_st_1").set({
+      id: "grp_st_1",
+      userId: BOB_UID,
+      userName: "Bob",
+      scopeType: "group",
+      targetId: "sub_room_1",
+      targetName: "Flight Ops Subgroup",
+      text: "Telemetry window opens at 14:00",
+      viewerIds: [],
+      createdAt: pastDate,
+      expiresAt,
+    })
+  );
+
+  // Subgroup/group status: non-member Charlie CANNOT post
+  await assertFails(
+    charlieDb.collection("statuses").doc("grp_st_bad").set({
+      id: "grp_st_bad",
+      userId: CHARLIE_UID,
+      userName: "Charlie",
+      scopeType: "group",
+      targetId: "sub_room_1",
+      targetName: "Flight Ops Subgroup",
+      text: "Sneaking in",
+      viewerIds: [],
+      createdAt: pastDate,
+      expiresAt,
+    })
+  );
+
+  // Community status: non-admin member Bob CANNOT post
+  await assertFails(
+    bobDb.collection("statuses").doc("comm_st_bad").set({
+      id: "comm_st_bad",
+      userId: BOB_UID,
+      userName: "Bob",
+      scopeType: "community",
+      targetId: "comm_status_1",
+      targetName: "SAT Engineering",
+      text: "Unauthorized community status",
+      viewerIds: [],
+      createdAt: pastDate,
+      expiresAt,
+    })
+  );
+
+  // Community status: admin Alice CAN post
+  await assertSucceeds(
+    aliceDb.collection("statuses").doc("comm_st_1").set({
+      id: "comm_st_1",
+      userId: ALICE_UID,
+      userName: "Alice",
+      scopeType: "community",
+      targetId: "comm_status_1",
+      targetName: "SAT Engineering",
+      text: "Community town hall at 16:00",
+      viewerIds: [],
+      createdAt: pastDate,
+      expiresAt,
+    })
+  );
+
+  // Channel status: non-admin follower Bob CANNOT post
+  await assertFails(
+    bobDb.collection("statuses").doc("chan_st_bad").set({
+      id: "chan_st_bad",
+      userId: BOB_UID,
+      userName: "Bob",
+      scopeType: "channel",
+      targetId: "chan_status_1",
+      targetName: "SAT Announcements",
+      text: "Unauthorized channel status",
+      viewerIds: [],
+      createdAt: pastDate,
+      expiresAt,
+    })
+  );
+
+  // Channel status: admin Alice CAN post
+  await assertSucceeds(
+    aliceDb.collection("statuses").doc("chan_st_1").set({
+      id: "chan_st_1",
+      userId: ALICE_UID,
+      userName: "Alice",
+      scopeType: "channel",
+      targetId: "chan_status_1",
+      targetName: "SAT Announcements",
+      text: "Release 3.2 is live",
+      viewerIds: [],
+      createdAt: pastDate,
+      expiresAt,
+    })
+  );
+
+  // Invalid scopeType or missing targetId for scoped status is rejected
+  await assertFails(
+    aliceDb.collection("statuses").doc("bad_scope").set({
+      id: "bad_scope",
+      userId: ALICE_UID,
+      userName: "Alice",
+      scopeType: "channel",
+      text: "Missing targetId",
+      viewerIds: [],
+      createdAt: pastDate,
+      expiresAt,
+    })
+  );
+
+  // Scope and targetId are immutable after creation
+  await assertFails(
+    bobDb.collection("statuses").doc("grp_st_1").update({
+      scopeType: "channel",
+      targetId: "chan_status_1",
+    })
+  );
+
+  // Bob can mark Alice's channel status viewed, cannot delete it
+  await assertSucceeds(
+    bobDb.collection("statuses").doc("chan_st_1").update({
+      viewerIds: [BOB_UID],
+    })
+  );
+  await assertFails(
+    bobDb.collection("statuses").doc("chan_st_1").delete()
+  );
+
+  // Alice (author/admin) can delete channel status
+  await assertSucceeds(
+    aliceDb.collection("statuses").doc("chan_st_1").delete()
+  );
+});
+
+

@@ -21,13 +21,17 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -97,9 +101,11 @@ import androidx.compose.foundation.layout.heightIn
 import coil.compose.AsyncImage
 import com.example.data.model.Channel
 import com.example.data.model.ChannelPost
+import com.example.data.model.StatusItem
 import com.example.data.model.UserProfile
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.rememberDecodedImageRequest
+import com.example.ui.screens.status.ScopedStatusStrip
 import com.example.ui.theme.SatElectricBlue
 import com.example.ui.theme.SatErrorRed
 import com.example.ui.theme.SatNavyDark
@@ -202,6 +208,7 @@ fun ChannelsScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         floatingActionButton = {
             FloatingActionButton(
                 onClick = { showCreateDialog = true },
@@ -219,13 +226,19 @@ fun ChannelsScreen(
         },
         modifier = modifier
     ) { innerPadding ->
-        LazyColumn(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .padding(horizontal = 16.dp),
-            contentPadding = PaddingValues(vertical = 12.dp)
+                .padding(innerPadding),
+            contentAlignment = Alignment.TopCenter
         ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 880.dp)
+                    .padding(horizontal = 16.dp),
+                contentPadding = PaddingValues(vertical = 12.dp)
+            ) {
             item {
                 Card(
                     shape = RoundedCornerShape(16.dp),
@@ -568,6 +581,7 @@ fun ChannelsScreen(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.15f))
                 }
             }
+            }
         }
     }
 
@@ -604,7 +618,11 @@ fun ChannelFeedDialog(
     onToggleChannelAdmin: (targetUserId: String, makeAdmin: Boolean) -> Unit = { _, _ -> },
     onDeleteChannel: () -> Unit = {},
     onShareInvite: () -> Unit = {},
-    onReact: (postId: String, reactions: Map<String, Int>, emoji: String) -> Unit
+    onReact: (postId: String, reactions: Map<String, Int>, emoji: String) -> Unit,
+    statuses: List<StatusItem> = emptyList(),
+    onPostChannelStatus: ((text: String?, mediaUrl: String?, backgroundColor: String?) -> Unit)? = null,
+    onDeleteStatus: (String) -> Unit = {},
+    onMarkStatusViewed: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val isCreator = channel.creatorId == currentUserId
@@ -628,10 +646,14 @@ fun ChannelFeedDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
+            contentWindowInsets = WindowInsets.safeDrawing,
             topBar = {
                 @OptIn(ExperimentalMaterial3Api::class)
                 TopAppBar(
@@ -726,12 +748,19 @@ fun ChannelFeedDialog(
                 )
             }
         ) { innerPadding ->
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
-                    .imePadding()
+                    .padding(innerPadding),
+                contentAlignment = Alignment.TopCenter
             ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = 880.dp)
+                        .navigationBarsPadding()
+                        .imePadding()
+                ) {
                 // Channel Info Strip
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
@@ -762,6 +791,22 @@ fun ChannelFeedDialog(
                         )
                     }
                 }
+
+                ScopedStatusStrip(
+                    scopeType = StatusItem.STATUS_SCOPE_CHANNEL,
+                    targetId = channel.id,
+                    targetName = channel.name,
+                    currentUserId = currentUserId,
+                    allStatuses = statuses,
+                    canPost = isAdmin && onPostChannelStatus != null,
+                    isTargetAdmin = isAdmin,
+                    onPostStatus = { text, mediaUrl, bgColor ->
+                        onPostChannelStatus?.invoke(text, mediaUrl, bgColor)
+                    },
+                    onDeleteStatus = onDeleteStatus,
+                    onMarkStatusViewed = onMarkStatusViewed,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
 
                 LazyColumn(
                     modifier = Modifier
@@ -1020,6 +1065,7 @@ fun ChannelFeedDialog(
                     }
                 }
             }
+            }
         }
 
             if (showAdminsDialog) {
@@ -1153,6 +1199,7 @@ private fun CreateChannelDialog(
             tonalElevation = 6.dp,
             modifier = Modifier
                 .fillMaxWidth()
+                .widthIn(max = 520.dp)
                 .padding(vertical = 16.dp)
         ) {
             Column(

@@ -5,11 +5,13 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.example.BuildConfig
 import com.example.data.repository.AuthRepository
@@ -154,6 +156,8 @@ class SignInScreenAndAuthTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("SAT Messenger Manual").assertIsDisplayed()
+        composeRule.onNodeWithTag("manual_lazy_column")
+            .performScrollToNode(hasText("Registration & Sign-In (Google)"))
         composeRule.onNodeWithText("Registration & Sign-In (Google)").assertIsDisplayed()
     }
 

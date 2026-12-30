@@ -100,21 +100,40 @@ jobs:
           KEY_PASSWORD="${KEY_PASSWORD//$'\r'/}"
           KEY_PASSWORD="${KEY_PASSWORD//$'\n'/}"
           export STORE_PASSWORD KEY_PASSWORD
-          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n\t ' | base64 -d > my-upload-key.jks
+
+          KEYSTORE_FILE=""
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
+            if ! { printf '%s\n' "$RELEASE_KEYSTORE_BASE64" | grep -v '^-----' || true; } | tr -d '\r\n\t ' | base64 -d > my-upload-key.jks || [ ! -s my-upload-key.jks ]; then
+              rm -f my-upload-key.jks
+              echo "::error::Failed to base64-decode RELEASE_KEYSTORE_BASE64. Re-encode your .jks file without extra text (on Windows PowerShell: [Convert]::ToBase64String([IO.File]::ReadAllBytes('release.jks')))."
+              exit 1
+            fi
             chmod 600 my-upload-key.jks
-            if ! KEYTOOL_OUT=$(keytool -list -v -keystore my-upload-key.jks -storepass "$STORE_PASSWORD" -alias upload 2>&1); then
-              echo "::error::Failed to open my-upload-key.jks with STORE_PASSWORD for alias 'upload'. Check RELEASE_KEYSTORE_BASE64 and STORE_PASSWORD in GitHub Actions secrets (or clear RELEASE_KEYSTORE_BASE64 to publish Debug APK only)."
-              echo "$KEYTOOL_OUT"
+            KEYSTORE_FILE="${PWD}/my-upload-key.jks"
+          elif [ -f "${PWD}/release.jks" ]; then
+            KEYSTORE_FILE="${PWD}/release.jks"
+          elif [ -f "${PWD}/my-upload-key.jks" ]; then
+            KEYSTORE_FILE="${PWD}/my-upload-key.jks"
+          fi
+
+          if [ -n "$KEYSTORE_FILE" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            if ! KEYTOOL_OUT=$(keytool -list -v -keystore "$KEYSTORE_FILE" -storepass "$STORE_PASSWORD" -alias upload 2>&1); then
+              if ALIAS_LIST=$(keytool -list -keystore "$KEYSTORE_FILE" -storepass "$STORE_PASSWORD" 2>&1); then
+                echo "::error::Keystore opened successfully, but alias 'upload' was NOT found. Rename your key alias to 'upload' (keytool -changealias) to match app/build.gradle.kts."
+                echo "$ALIAS_LIST"
+              else
+                echo "::error::Failed to open keystore with STORE_PASSWORD. Check RELEASE_KEYSTORE_BASE64 and STORE_PASSWORD in GitHub Actions secrets."
+                echo "$KEYTOOL_OUT"
+              fi
               exit 1
             fi
             RELEASE_SHA1=$(printf '%s\n' "$KEYTOOL_OUT" | sed -n 's/.*SHA1:[[:space:]]*//p' | head -n1 | tr -d ':' | tr '[:upper:]' '[:lower:]')
             echo "Verified release keystore alias 'upload' (SHA-1: ${RELEASE_SHA1})"
-            export KEYSTORE_PATH="${PWD}/my-upload-key.jks"
+            export KEYSTORE_PATH="$KEYSTORE_FILE"
             gradle :app:assembleRelease :app:bundleRelease
             echo "has_release=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::RELEASE_KEYSTORE_BASE64 / STORE_PASSWORD / KEY_PASSWORD secrets are not set. Publishing Debug APK only; add those secrets to also publish signed Release APK & AAB packages."
+            echo "::notice::Release keystore or STORE_PASSWORD / KEY_PASSWORD secrets are not set. Publishing Debug APK only; add those secrets to also publish signed Release APK & AAB packages."
             echo "has_release=false" >> "$GITHUB_OUTPUT"
           fi
 

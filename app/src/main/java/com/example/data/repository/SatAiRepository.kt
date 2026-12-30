@@ -92,6 +92,72 @@ data class AiGeneratedChatTheme(
     val summary: String
 )
 
+data class MessageTranslationResult(
+    val detectedLanguage: String,
+    val translatedText: String
+)
+
+internal fun parseTranslationResultJson(rawJson: String): MessageTranslationResult {
+    val json = JSONObject(rawJson.trim())
+    val detected = json.optString("detectedLanguage", "Auto").trim().ifBlank { "Auto" }
+    val translated = json.optString("translatedText", "").trim()
+    if (translated.isBlank()) {
+        throw IllegalStateException("Translation returned empty text.")
+    }
+    return MessageTranslationResult(
+        detectedLanguage = detected,
+        translatedText = translated
+    )
+}
+
+data class ChatSummaryResult(
+    val headline: String,
+    val bulletPoints: List<String>,
+    val actionItems: List<String> = emptyList()
+)
+
+internal fun parseChatSummaryJson(rawJson: String): ChatSummaryResult {
+    val json = JSONObject(rawJson.trim())
+    val headline = json.optString("headline", "").trim().ifBlank { "Conversation Summary" }
+    val bulletsArr = json.optJSONArray("bulletPoints")
+    val bullets = buildList {
+        if (bulletsArr != null) {
+            for (i in 0 until bulletsArr.length()) {
+                val item = bulletsArr.optString(i, "").trim()
+                if (item.isNotBlank()) add(item)
+            }
+        }
+    }
+    val actionsArr = json.optJSONArray("actionItems")
+    val actions = buildList {
+        if (actionsArr != null) {
+            for (i in 0 until actionsArr.length()) {
+                val item = actionsArr.optString(i, "").trim()
+                if (item.isNotBlank()) add(item)
+            }
+        }
+    }
+    if (bullets.isEmpty() && actions.isEmpty()) {
+        throw IllegalStateException("Summary returned no key points.")
+    }
+    return ChatSummaryResult(
+        headline = headline,
+        bulletPoints = bullets,
+        actionItems = actions
+    )
+}
+
+internal fun parseSmartRepliesJson(rawJson: String): List<String> {
+    val json = JSONObject(rawJson.trim())
+    val arr = json.optJSONArray("replies") ?: return emptyList()
+    return buildList {
+        for (i in 0 until arr.length()) {
+            val reply = arr.optString(i, "").trim()
+            if (reply.isNotBlank() && reply.length <= 60) add(reply)
+        }
+    }.distinct().take(3)
+}
+
 open class SatAiRepository {
 
     private val systemPromptContent: Content by lazy {
@@ -202,6 +268,153 @@ open class SatAiRepository {
 
     private val fallbackThemeModel: GenerativeModel by lazy {
         buildThemeModel(SatAiMode.FAST.modelName, ThinkingLevel.MINIMAL)
+    }
+
+    private val translationSchema: Schema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "detectedLanguage" to Schema.string(description = "Detected source language name in English, e.g. Spanish, French, Shona"),
+                "translatedText" to Schema.string(description = "Natural, accurate translation into the requested target language preserving tone, emojis, and formatting")
+            )
+        )
+    }
+
+    private val translationSystemInstruction: Content by lazy {
+        content {
+            text(
+                "You are a precise multilingual translator for SAT Messenger. " +
+                    "Detect the source language and translate messages accurately into the target language while preserving emojis, tone, names, technical terms, and line breaks. " +
+                    "Return valid JSON matching the schema with no commentary."
+            )
+        }
+    }
+
+    private fun buildTranslationModel(modelName: String, level: ThinkingLevel): GenerativeModel {
+        val config = generationConfig {
+            responseMimeType = "application/json"
+            responseSchema = translationSchema
+            maxOutputTokens = 4096
+            thinkingConfig = thinkingConfig {
+                thinkingLevel = level
+            }
+        }
+        return Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = config,
+            systemInstruction = translationSystemInstruction
+        )
+    }
+
+    private val primaryTranslationModel: GenerativeModel by lazy {
+        buildTranslationModel(THEME_PRIMARY_MODEL, ThinkingLevel.LOW)
+    }
+
+    private val fallbackTranslationModel: GenerativeModel by lazy {
+        buildTranslationModel(SatAiMode.FAST.modelName, ThinkingLevel.MINIMAL)
+    }
+
+    private val chatSummarySchema: Schema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "headline" to Schema.string(description = "One concise sentence summarizing the conversation"),
+                "bulletPoints" to Schema.array(
+                    items = Schema.string(description = "Short bullet summarizing a key point or decision")
+                ),
+                "actionItems" to Schema.array(
+                    items = Schema.string(description = "Optional concrete follow-up or task mentioned")
+                )
+            )
+        )
+    }
+
+    private fun buildSummaryModel(modelName: String, level: ThinkingLevel): GenerativeModel {
+        val config = generationConfig {
+            responseMimeType = "application/json"
+            responseSchema = chatSummarySchema
+            maxOutputTokens = 4096
+            thinkingConfig = thinkingConfig { thinkingLevel = level }
+        }
+        return Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = config,
+            systemInstruction = content {
+                text(
+                    "You summarize SAT Messenger chats concisely and accurately. " +
+                        "Produce a crisp headline, 2 to 5 bullet points, and any action items mentioned. " +
+                        "Return valid JSON matching the schema."
+                )
+            }
+        )
+    }
+
+    private val primarySummaryModel: GenerativeModel by lazy {
+        buildSummaryModel(THEME_PRIMARY_MODEL, ThinkingLevel.LOW)
+    }
+
+    private val fallbackSummaryModel: GenerativeModel by lazy {
+        buildSummaryModel(SatAiMode.FAST.modelName, ThinkingLevel.MINIMAL)
+    }
+
+    private val smartRepliesSchema: Schema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "replies" to Schema.array(
+                    items = Schema.string(description = "Short, natural reply under 7 words matching the tone")
+                )
+            )
+        )
+    }
+
+    private fun buildSmartRepliesModel(modelName: String, level: ThinkingLevel): GenerativeModel {
+        val config = generationConfig {
+            responseMimeType = "application/json"
+            responseSchema = smartRepliesSchema
+            maxOutputTokens = 1024
+            thinkingConfig = thinkingConfig { thinkingLevel = level }
+        }
+        return Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = config,
+            systemInstruction = content {
+                text(
+                    "Generate 3 short, natural, distinct suggested replies (under 7 words each) to the latest incoming message. " +
+                        "Match the language of the latest message. Return valid JSON matching the schema."
+                )
+            }
+        )
+    }
+
+    private val primarySmartRepliesModel: GenerativeModel by lazy {
+        buildSmartRepliesModel(SatAiMode.FAST.modelName, ThinkingLevel.MINIMAL)
+    }
+
+    private val fallbackSmartRepliesModel: GenerativeModel by lazy {
+        buildSmartRepliesModel(THEME_PRIMARY_MODEL, ThinkingLevel.LOW)
+    }
+
+    private fun buildTranscriptModel(modelName: String, level: ThinkingLevel): GenerativeModel {
+        val config = generationConfig {
+            maxOutputTokens = 4096
+            thinkingConfig = thinkingConfig { thinkingLevel = level }
+        }
+        return Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = config,
+            systemInstruction = content {
+                text(
+                    "Transcribe the spoken words from this voice message accurately in the language spoken. " +
+                        "Return only the plain transcript text with proper punctuation, no commentary or labels."
+                )
+            }
+        )
+    }
+
+    private val primaryTranscriptModel: GenerativeModel by lazy {
+        buildTranscriptModel(THEME_PRIMARY_MODEL, ThinkingLevel.LOW)
+    }
+
+    private val fallbackTranscriptModel: GenerativeModel by lazy {
+        buildTranscriptModel(SatAiMode.FAST.modelName, ThinkingLevel.MINIMAL)
     }
 
     private val wallpaperImageModel: GenerativeModel by lazy {
@@ -576,6 +789,242 @@ open class SatAiRepository {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "AI wallpaper generation failed", e)
+            Result.failure(mapAiException(e))
+        }
+    }
+
+    open suspend fun translateMessageText(
+        text: String,
+        targetLanguageName: String,
+        sourceLanguageName: String? = null
+    ): Result<MessageTranslationResult> {
+        val cleanText = text.trim()
+        val cleanTarget = targetLanguageName.trim()
+        if (cleanText.isBlank()) {
+            return Result.failure(IllegalArgumentException("Enter text to translate."))
+        }
+        if (cleanTarget.isBlank()) {
+            return Result.failure(IllegalArgumentException("Select a target language."))
+        }
+        return try {
+            val sourceHint = if (!sourceLanguageName.isNullOrBlank()) {
+                "Source language hint: $sourceLanguageName. "
+            } else {
+                ""
+            }
+            val prompt = "${sourceHint}Translate the following message into $cleanTarget:\n\n$cleanText"
+
+            val attempts = listOf(
+                primaryTranslationModel to PRIMARY_TIMEOUT_MS,
+                fallbackTranslationModel to FALLBACK_TIMEOUT_MS
+            )
+
+            var lastError: Exception? = null
+            var rawJson: String? = null
+
+            for ((index, candidate) in attempts.withIndex()) {
+                val (model, timeoutMs) = candidate
+                try {
+                    rawJson = withTimeout(timeoutMs) {
+                        val buffer = StringBuilder()
+                        model.generateContentStream(prompt).collect { chunk ->
+                            buffer.append(chunk.text.orEmpty())
+                        }
+                        if (buffer.isBlank()) {
+                            model.generateContent(prompt).text.orEmpty()
+                        } else {
+                            buffer.toString()
+                        }
+                    }
+                    if (!rawJson.isNullOrBlank()) break
+                } catch (e: TimeoutCancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    lastError = e
+                    Log.w(TAG, "Translation attempt ${index + 1} timed out after ${timeoutMs}ms")
+                    if (index == attempts.lastIndex) throw e
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    lastError = e
+                    Log.w(TAG, "Translation attempt ${index + 1} failed: ${e.localizedMessage}")
+                    if (isNonTransientFailure(e) || index == attempts.lastIndex) {
+                        throw e
+                    }
+                }
+            }
+
+            val jsonText = rawJson?.trim().orEmpty()
+            if (jsonText.isBlank()) {
+                throw (lastError ?: IllegalStateException("Translation returned an empty response."))
+            }
+            Result.success(parseTranslationResultJson(jsonText))
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Translation timed out", e)
+            Result.failure(IllegalStateException("Translation timed out. Please try again."))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Message translation failed", e)
+            Result.failure(mapAiException(e))
+        }
+    }
+
+    suspend fun summarizeChatMessages(
+        chatTitle: String,
+        transcriptLines: List<String>,
+        unreadOnly: Boolean
+    ): Result<ChatSummaryResult> {
+        val cleaned = transcriptLines.map { it.trim() }.filter { it.isNotBlank() }.takeLast(45)
+        if (cleaned.isEmpty()) {
+            return Result.failure(IllegalArgumentException("No messages available to summarize."))
+        }
+        val scopeLabel = if (unreadOnly) "unread messages" else "recent messages"
+        val prompt = buildString {
+            appendLine("Summarize these $scopeLabel from \"$chatTitle\":")
+            cleaned.forEach { appendLine(it) }
+        }
+        val attempts = listOf(
+            primarySummaryModel to PRIMARY_TIMEOUT_MS,
+            fallbackSummaryModel to FALLBACK_TIMEOUT_MS
+        )
+        return try {
+            var rawJson: String? = null
+            var lastError: Exception? = null
+            for ((index, attempt) in attempts.withIndex()) {
+                val (model, timeoutMs) = attempt
+                try {
+                    val buf = StringBuilder()
+                    withTimeout(timeoutMs) {
+                        model.generateContentStream(content { text(prompt) }).collect { chunk ->
+                            buf.append(chunk.text.orEmpty())
+                        }
+                    }
+                    if (buf.isNotBlank()) {
+                        rawJson = buf.toString()
+                        break
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    lastError = e
+                    Log.w(TAG, "Summary attempt ${index + 1} failed: ${e.localizedMessage}")
+                    if (isNonTransientFailure(e) || index == attempts.lastIndex) throw e
+                }
+            }
+            val finalJson = rawJson?.trim().orEmpty()
+            if (finalJson.isBlank()) throw (lastError ?: IllegalStateException("Empty summary response."))
+            Result.success(parseChatSummaryJson(finalJson))
+        } catch (e: TimeoutCancellationException) {
+            Result.failure(IllegalStateException("Summary timed out. Please try again."))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Chat summary failed", e)
+            Result.failure(mapAiException(e))
+        }
+    }
+
+    suspend fun generateSmartReplies(
+        recentContextLines: List<String>
+    ): Result<List<String>> {
+        val cleaned = recentContextLines.map { it.trim() }.filter { it.isNotBlank() }.takeLast(8)
+        if (cleaned.isEmpty()) return Result.success(emptyList())
+        val prompt = buildString {
+            appendLine("Recent conversation:")
+            cleaned.forEach { appendLine(it) }
+            appendLine("Suggest 3 short replies to send next.")
+        }
+        val attempts = listOf(
+            primarySmartRepliesModel to 12_000L,
+            fallbackSmartRepliesModel to 18_000L
+        )
+        return try {
+            var rawJson: String? = null
+            for ((index, attempt) in attempts.withIndex()) {
+                val (model, timeoutMs) = attempt
+                try {
+                    val buf = StringBuilder()
+                    withTimeout(timeoutMs) {
+                        model.generateContentStream(content { text(prompt) }).collect { chunk ->
+                            buf.append(chunk.text.orEmpty())
+                        }
+                    }
+                    if (buf.isNotBlank()) {
+                        rawJson = buf.toString()
+                        break
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Smart reply attempt ${index + 1} failed: ${e.localizedMessage}")
+                    if (isNonTransientFailure(e) || index == attempts.lastIndex) throw e
+                }
+            }
+            val finalJson = rawJson?.trim().orEmpty()
+            if (finalJson.isBlank()) return Result.success(emptyList())
+            Result.success(parseSmartRepliesJson(finalJson))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Smart reply generation failed", e)
+            Result.failure(mapAiException(e))
+        }
+    }
+
+    suspend fun transcribeAudioMessage(
+        audioBytes: ByteArray,
+        mimeType: String = "audio/mp4"
+    ): Result<String> {
+        if (audioBytes.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Voice message audio is empty."))
+        }
+        if (audioBytes.size > 18 * 1024 * 1024) {
+            return Result.failure(IllegalArgumentException("Voice message is too large to transcribe."))
+        }
+        val safeMime = mimeType.substringBefore(';').trim().ifBlank { "audio/mp4" }
+        val requestContent = content {
+            inlineData(audioBytes, safeMime)
+            text("Transcribe the speech in this voice message.")
+        }
+        val attempts = listOf(
+            primaryTranscriptModel to PRIMARY_TIMEOUT_MS,
+            fallbackTranscriptModel to FALLBACK_TIMEOUT_MS
+        )
+        return try {
+            var transcript: String? = null
+            var lastError: Exception? = null
+            for ((index, attempt) in attempts.withIndex()) {
+                val (model, timeoutMs) = attempt
+                try {
+                    val buf = StringBuilder()
+                    withTimeout(timeoutMs) {
+                        model.generateContentStream(requestContent).collect { chunk ->
+                            buf.append(chunk.text.orEmpty())
+                        }
+                    }
+                    if (buf.isNotBlank()) {
+                        transcript = buf.toString().trim()
+                        break
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    lastError = e
+                    Log.w(TAG, "Transcription attempt ${index + 1} failed: ${e.localizedMessage}")
+                    if (isNonTransientFailure(e) || index == attempts.lastIndex) throw e
+                }
+            }
+            val finalText = transcript?.trim().orEmpty()
+            if (finalText.isBlank()) {
+                throw (lastError ?: IllegalStateException("No speech detected in this voice message."))
+            }
+            Result.success(finalText)
+        } catch (e: TimeoutCancellationException) {
+            Result.failure(IllegalStateException("Transcription timed out. Please try again."))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Voice transcription failed", e)
             Result.failure(mapAiException(e))
         }
     }

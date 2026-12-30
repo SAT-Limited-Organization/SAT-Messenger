@@ -73,7 +73,9 @@ class ChatRepository(private val db: FirebaseFirestore) {
                     if (session != null) {
                         chat.copy(
                             isPinned = session.isPinned,
-                            pinnedAtMs = session.pinnedAtMs
+                            isMuted = session.isMuted,
+                            pinnedAtMs = session.pinnedAtMs,
+                            lastLocalReadAtMs = session.lastLocalReadAtMs
                         )
                     } else {
                         chat
@@ -311,7 +313,8 @@ class ChatRepository(private val db: FirebaseFirestore) {
         fileName: String? = null,
         fileSize: Long? = null,
         durationSeconds: Int? = null,
-        replyTo: Message? = null
+        replyTo: Message? = null,
+        disappearingTimerSeconds: Long = 0L
     ): Result<String> {
         val uid = requireUserId()
         val messageId = UUID.randomUUID().toString()
@@ -322,6 +325,11 @@ class ChatRepository(private val db: FirebaseFirestore) {
             val chatDoc = db.collection(collection).document(chatId).get().await()
             val memberIds = (chatDoc.get("memberIds") as? List<*>)?.filterIsInstance<String>()
                 ?: listOf(uid)
+            val effectiveTimerSeconds = if (disappearingTimerSeconds > 0L) {
+                disappearingTimerSeconds
+            } else {
+                chatDoc.getLong("disappearingTimerSeconds") ?: 0L
+            }
 
             val messagePayload = mutableMapOf<String, Any>(
                 "id" to messageId,
@@ -332,11 +340,19 @@ class ChatRepository(private val db: FirebaseFirestore) {
                 "type" to type,
                 "status" to "sent",
                 "readBy" to mapOf(uid to true),
+                "readAt" to emptyMap<String, Any>(),
+                "deliveredBy" to emptyMap<String, Boolean>(),
+                "deliveredAt" to emptyMap<String, Any>(),
                 "reactions" to emptyMap<String, String>(),
                 "memberIds" to memberIds,
                 "deleted" to false,
                 "createdAt" to FieldValue.serverTimestamp()
             )
+            if (effectiveTimerSeconds > 0L) {
+                messagePayload["expiresAt"] = com.google.firebase.Timestamp(
+                    java.util.Date(System.currentTimeMillis() + effectiveTimerSeconds * 1000L)
+                )
+            }
 
             attachmentUrl?.let { messagePayload["attachmentUrl"] = it }
             fileName?.let { messagePayload["fileName"] = it }
@@ -386,8 +402,49 @@ class ChatRepository(private val db: FirebaseFirestore) {
         }
     }
 
-    suspend fun markMessagesAsRead(chatId: String): Result<Unit> {
+    suspend fun markMessagesAsDelivered(chatId: String, messageIds: List<String>? = null): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("No current user"))
+        val collection = resolveChatCollection(chatId)
+        val path = "$collection/$chatId/messages"
+        return try {
+            val targetIds = messageIds?.filter { it.isNotBlank() }?.toSet()
+            val snapshot = db.collection(collection).document(chatId).collection("messages")
+                .whereArrayContains("memberIds", uid)
+                .get().await()
+
+            for (doc in snapshot.documents) {
+                if (targetIds != null && doc.id !in targetIds) continue
+                if (doc.getString("senderId") == uid) continue
+                if (doc.getBoolean("deleted") == true) continue
+                val deliveredByMap = (doc.get("deliveredBy") as? Map<*, *>) ?: emptyMap<Any, Any>()
+                val readByMap = (doc.get("readBy") as? Map<*, *>) ?: emptyMap<Any, Any>()
+                val alreadyDelivered = deliveredByMap[uid] == true || readByMap[uid] == true
+                if (!alreadyDelivered) {
+                    val currentStatus = doc.getString("status") ?: "sent"
+                    val updates = mutableMapOf<String, Any>(
+                        "deliveredBy.$uid" to true,
+                        "deliveredAt.$uid" to FieldValue.serverTimestamp()
+                    )
+                    if (currentStatus == "sent") {
+                        updates["status"] = "delivered"
+                    }
+                    doc.reference.update(updates).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markMessagesAsRead(chatId: String, sendReceipts: Boolean = true): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("No current user"))
+        if (!sendReceipts) {
+            return setLocalLastRead(chatId, System.currentTimeMillis())
+        }
         val collection = resolveChatCollection(chatId)
         val path = "$collection/$chatId/messages"
         return try {
@@ -396,18 +453,29 @@ class ChatRepository(private val db: FirebaseFirestore) {
                 .get().await()
 
             for (doc in unreadSnapshot.documents) {
+                if (doc.getString("senderId") == uid) continue
                 val readByMap = (doc.get("readBy") as? Map<*, *>) ?: emptyMap<Any, Any>()
                 val isAlreadyRead = readByMap[uid] == true
                 if (!isAlreadyRead) {
-                    doc.reference.update(
-                        mapOf(
-                            "readBy.$uid" to true,
-                            "status" to "read"
-                        )
-                    ).await()
+                    val deliveredByMap = (doc.get("deliveredBy") as? Map<*, *>) ?: emptyMap<Any, Any>()
+                    val deliveredAtMap = (doc.get("deliveredAt") as? Map<*, *>) ?: emptyMap<Any, Any>()
+                    val updates = mutableMapOf<String, Any>(
+                        "readBy.$uid" to true,
+                        "readAt.$uid" to FieldValue.serverTimestamp(),
+                        "status" to "read"
+                    )
+                    if (deliveredByMap[uid] != true) {
+                        updates["deliveredBy.$uid"] = true
+                    }
+                    if (deliveredAtMap[uid] == null) {
+                        updates["deliveredAt.$uid"] = FieldValue.serverTimestamp()
+                    }
+                    doc.reference.update(updates).await()
                 }
             }
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
@@ -434,6 +502,76 @@ class ChatRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    suspend fun editMessage(chatId: String, messageId: String, newText: String): Result<Unit> {
+        val uid = requireUserId()
+        val cleanText = newText.trim().take(10000)
+        if (cleanText.isBlank()) {
+            return Result.failure(IllegalArgumentException("Edited message cannot be empty."))
+        }
+        val collection = resolveChatCollection(chatId)
+        val path = "$collection/$chatId/messages/$messageId"
+        return try {
+            val messageRef = db.collection(collection).document(chatId)
+                .collection("messages").document(messageId)
+            val snapshot = messageRef.get().await()
+            if (!snapshot.exists()) {
+                return Result.failure(IllegalStateException("Message no longer exists."))
+            }
+            val senderId = snapshot.getString("senderId") ?: ""
+            val isDeleted = snapshot.getBoolean("deleted") ?: false
+            val msgType = snapshot.getString("type") ?: "text"
+            val fileName = snapshot.getString("fileName")
+            if (senderId != uid) {
+                return Result.failure(IllegalAccessException("You can only edit your own messages."))
+            }
+            if (isDeleted) {
+                return Result.failure(IllegalStateException("Deleted messages cannot be edited."))
+            }
+            if (msgType !in listOf("text", "image", "video", "file")) {
+                return Result.failure(IllegalArgumentException("This message type cannot be edited."))
+            }
+
+            messageRef.update(
+                mapOf(
+                    "text" to cleanText,
+                    "edited" to true,
+                    "editedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            // Refresh parent chat preview if this is the latest message
+            runCatching {
+                val chatRef = db.collection(collection).document(chatId)
+                val latestSnapshot = chatRef.collection("messages")
+                    .orderBy("createdAt", com.google.firebase.firestore.Query.Direction.DESCENDING)
+                    .limit(1)
+                    .get()
+                    .await()
+                val latestId = latestSnapshot.documents.firstOrNull()?.id
+                if (latestId == messageId) {
+                    val previewText = when (msgType) {
+                        "image" -> "📷 $cleanText"
+                        "video" -> "🎬 $cleanText"
+                        "file" -> if (!fileName.isNullOrBlank()) "📎 $fileName" else "📎 $cleanText"
+                        else -> cleanText
+                    }.take(5000)
+                    chatRef.update(
+                        mapOf(
+                            "lastMessageText" to previewText,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun toggleMessageReaction(chatId: String, messageId: String, emoji: String): Result<Unit> {
         val uid = requireUserId()
         val collection = resolveChatCollection(chatId)
@@ -453,6 +591,183 @@ class ChatRepository(private val db: FirebaseFirestore) {
                 docRef.update("reactions.$uid", emoji).await()
             }
             Result.success(Unit)
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendPollMessage(
+        chatId: String,
+        senderName: String,
+        question: String,
+        options: List<String>,
+        allowMultiple: Boolean,
+        replyTo: Message? = null,
+        disappearingTimerSeconds: Long = 0L
+    ): Result<String> {
+        val uid = requireUserId()
+        val cleanQuestion = question.trim().take(280)
+        val cleanOptions = options.map { it.trim().take(120) }.filter { it.isNotBlank() }.take(6)
+        if (cleanQuestion.isBlank()) {
+            return Result.failure(IllegalArgumentException("Poll question cannot be empty."))
+        }
+        if (cleanOptions.size < 2) {
+            return Result.failure(IllegalArgumentException("Provide at least 2 poll options."))
+        }
+        val messageId = UUID.randomUUID().toString()
+        val collection = resolveChatCollection(chatId)
+        val path = "$collection/$chatId/messages/$messageId"
+
+        return try {
+            val chatDoc = db.collection(collection).document(chatId).get().await()
+            val memberIds = (chatDoc.get("memberIds") as? List<*>)?.filterIsInstance<String>()
+                ?: listOf(uid)
+            val effectiveTimerSeconds = if (disappearingTimerSeconds > 0L) {
+                disappearingTimerSeconds
+            } else {
+                chatDoc.getLong("disappearingTimerSeconds") ?: 0L
+            }
+
+            val messagePayload = mutableMapOf<String, Any>(
+                "id" to messageId,
+                "chatId" to chatId,
+                "senderId" to uid,
+                "senderName" to senderName,
+                "text" to cleanQuestion,
+                "type" to "poll",
+                "pollQuestion" to cleanQuestion,
+                "pollOptions" to cleanOptions,
+                "pollVotes" to emptyMap<String, List<String>>(),
+                "pollAllowMultiple" to allowMultiple,
+                "pollClosed" to false,
+                "status" to "sent",
+                "readBy" to mapOf(uid to true),
+                "readAt" to emptyMap<String, Any>(),
+                "deliveredBy" to emptyMap<String, Boolean>(),
+                "deliveredAt" to emptyMap<String, Any>(),
+                "reactions" to emptyMap<String, String>(),
+                "memberIds" to memberIds,
+                "deleted" to false,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            if (effectiveTimerSeconds > 0L) {
+                messagePayload["expiresAt"] = com.google.firebase.Timestamp(
+                    java.util.Date(System.currentTimeMillis() + effectiveTimerSeconds * 1000L)
+                )
+            }
+            replyTo?.let {
+                messagePayload["replyToId"] = it.id
+                messagePayload["replyToText"] = if (it.deleted) "Deleted message" else it.text.take(120)
+                messagePayload["replyToSender"] = it.senderName
+            }
+
+            db.collection(collection).document(chatId)
+                .collection("messages").document(messageId)
+                .set(messagePayload).await()
+
+            val previewText = "📊 Poll: $cleanQuestion".take(5000)
+            db.collection(collection).document(chatId).update(
+                mapOf(
+                    "lastMessageText" to previewText,
+                    "lastSenderId" to uid,
+                    "lastSenderName" to senderName,
+                    "lastTimestamp" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            Result.success(messageId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun votePoll(chatId: String, messageId: String, optionIndex: Int): Result<Unit> {
+        val uid = requireUserId()
+        val collection = resolveChatCollection(chatId)
+        val path = "$collection/$chatId/messages/$messageId"
+        return try {
+            val docRef = db.collection(collection).document(chatId)
+                .collection("messages").document(messageId)
+            val snapshot = docRef.get().await()
+            if (!snapshot.exists()) {
+                return Result.failure(IllegalStateException("Poll no longer exists."))
+            }
+            val type = snapshot.getString("type")
+            if (type != "poll") {
+                return Result.failure(IllegalArgumentException("Message is not a poll."))
+            }
+            if (snapshot.getBoolean("deleted") == true) {
+                return Result.failure(IllegalStateException("This poll was deleted."))
+            }
+            if (snapshot.getBoolean("pollClosed") == true) {
+                return Result.failure(IllegalStateException("This poll is closed."))
+            }
+            val options = (snapshot.get("pollOptions") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+            if (optionIndex !in options.indices) {
+                return Result.failure(IllegalArgumentException("Invalid poll option."))
+            }
+            val allowMultiple = snapshot.getBoolean("pollAllowMultiple") ?: false
+            val votesMap = (snapshot.get("pollVotes") as? Map<*, *>) ?: emptyMap<Any, Any>()
+            val existingSelections = (votesMap[uid] as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+            val optionKey = optionIndex.toString()
+
+            val updatedSelections = if (allowMultiple) {
+                if (existingSelections.contains(optionKey)) {
+                    existingSelections.filterNot { it == optionKey }
+                } else {
+                    (existingSelections + optionKey).distinct()
+                }
+            } else {
+                if (existingSelections.contains(optionKey)) {
+                    emptyList()
+                } else {
+                    listOf(optionKey)
+                }
+            }
+
+            if (updatedSelections.isEmpty()) {
+                docRef.update("pollVotes.$uid", FieldValue.delete()).await()
+            } else {
+                docRef.update("pollVotes.$uid", updatedSelections).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun closePoll(chatId: String, messageId: String): Result<Unit> {
+        val uid = requireUserId()
+        val collection = resolveChatCollection(chatId)
+        val path = "$collection/$chatId/messages/$messageId"
+        return try {
+            val docRef = db.collection(collection).document(chatId)
+                .collection("messages").document(messageId)
+            val snapshot = docRef.get().await()
+            if (!snapshot.exists()) {
+                return Result.failure(IllegalStateException("Poll no longer exists."))
+            }
+            if (snapshot.getString("type") != "poll") {
+                return Result.failure(IllegalArgumentException("Message is not a poll."))
+            }
+            if (snapshot.getString("senderId") != uid) {
+                return Result.failure(IllegalAccessException("Only the poll creator can close this poll."))
+            }
+            if (snapshot.getBoolean("pollClosed") == true) {
+                return Result.success(Unit)
+            }
+            docRef.update("pollClosed", true).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
@@ -497,11 +812,120 @@ class ChatRepository(private val db: FirebaseFirestore) {
             )
             db.collection("users").document(uid)
                 .collection("chatSessions").document(chatId)
-                .set(payload)
+                .set(payload, com.google.firebase.firestore.SetOptions.merge())
                 .await()
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setChatMuted(chatId: String, isMuted: Boolean): Result<Unit> {
+        val uid = requireUserId()
+        val path = "users/$uid/chatSessions/$chatId"
+        return try {
+            val payload = hashMapOf<String, Any>(
+                "chatId" to chatId,
+                "isMuted" to isMuted,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("users").document(uid)
+                .collection("chatSessions").document(chatId)
+                .set(payload, com.google.firebase.firestore.SetOptions.merge())
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setLocalLastRead(chatId: String, readAtMs: Long): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("No current user"))
+        val path = "users/$uid/chatSessions/$chatId"
+        return try {
+            val payload = hashMapOf<String, Any>(
+                "chatId" to chatId,
+                "lastLocalReadAtMs" to readAtMs,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("users").document(uid)
+                .collection("chatSessions").document(chatId)
+                .set(payload, com.google.firebase.firestore.SetOptions.merge())
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setDisappearingTimer(chatId: String, timerSeconds: Long): Result<Unit> {
+        requireUserId()
+        val allowed = setOf(0L, 86400L, 604800L, 7776000L)
+        if (timerSeconds !in allowed) {
+            return Result.failure(IllegalArgumentException("Unsupported disappearing timer preset."))
+        }
+        val collection = resolveChatCollection(chatId)
+        val path = "$collection/$chatId"
+        return try {
+            db.collection(collection).document(chatId).update(
+                mapOf(
+                    "disappearingTimerSeconds" to timerSeconds,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setPinnedMessage(chatId: String, message: Message?): Result<Unit> {
+        requireUserId()
+        val collection = resolveChatCollection(chatId)
+        val path = "$collection/$chatId"
+        return try {
+            val updates = if (message == null) {
+                mapOf<String, Any>(
+                    "pinnedMessageId" to FieldValue.delete(),
+                    "pinnedMessageText" to FieldValue.delete(),
+                    "pinnedMessageSender" to FieldValue.delete(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            } else {
+                val preview = when {
+                    message.deleted -> "Deleted message"
+                    message.type == "poll" -> "📊 ${message.pollQuestion?.takeIf { it.isNotBlank() } ?: message.text}"
+                    message.type == "audio" -> "🎤 Voice message"
+                    message.type == "image" -> if (message.text.isNotBlank()) "📷 ${message.text}" else "📷 Photo"
+                    message.type == "video" -> if (message.text.isNotBlank()) "🎬 ${message.text}" else "🎬 Video"
+                    message.type == "file" -> "📎 ${message.fileName ?: message.text.ifBlank { "Attachment" }}"
+                    else -> message.text.ifBlank { message.type }
+                }.take(300)
+                mapOf<String, Any>(
+                    "pinnedMessageId" to message.id.take(128),
+                    "pinnedMessageText" to preview,
+                    "pinnedMessageSender" to message.senderName.ifBlank { "Member" }.take(100),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            }
+            db.collection(collection).document(chatId).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }

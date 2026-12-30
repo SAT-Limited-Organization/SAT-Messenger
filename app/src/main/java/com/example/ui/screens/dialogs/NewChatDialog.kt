@@ -14,12 +14,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -176,6 +181,7 @@ fun NewChatDialog(
         }
 
         Scaffold(
+            contentWindowInsets = WindowInsets.safeDrawing,
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("select_contact_screen"),
@@ -302,47 +308,63 @@ fun NewChatDialog(
                 if (selectedTab == 1) {
                     Surface(
                         tonalElevation = 4.dp,
-                        color = MaterialTheme.colorScheme.surface
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .imePadding()
                     ) {
-                        Button(
-                            onClick = {
-                                if (onCreateGroupWithIcon != null) {
-                                    onCreateGroupWithIcon(
-                                        groupName.trim(),
-                                        selectedGroupMembers.toList(),
-                                        groupDescription.trim().ifBlank { null },
-                                        groupIconUrl
-                                    )
-                                } else {
-                                    onCreateGroup(
-                                        groupName.trim(),
-                                        selectedGroupMembers.toList(),
-                                        groupDescription.trim().ifBlank { null }
-                                    )
-                                }
-                            },
-                            enabled = groupName.trim().isNotBlank(),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp)
-                                .testTag("create_group_button")
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                if (selectedGroupMembers.isEmpty()) "Create Group"
-                                else "Create Group (${selectedGroupMembers.size} selected)",
-                                fontWeight = FontWeight.SemiBold
-                            )
+                            Button(
+                                onClick = {
+                                    if (onCreateGroupWithIcon != null) {
+                                        onCreateGroupWithIcon(
+                                            groupName.trim(),
+                                            selectedGroupMembers.toList(),
+                                            groupDescription.trim().ifBlank { null },
+                                            groupIconUrl
+                                        )
+                                    } else {
+                                        onCreateGroup(
+                                            groupName.trim(),
+                                            selectedGroupMembers.toList(),
+                                            groupDescription.trim().ifBlank { null }
+                                        )
+                                    }
+                                },
+                                enabled = groupName.trim().isNotBlank(),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .widthIn(max = 760.dp)
+                                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                                    .testTag("create_group_button")
+                            ) {
+                                Text(
+                                    if (selectedGroupMembers.isEmpty()) "Create Group"
+                                    else "Create Group (${selectedGroupMembers.size} selected)",
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
                     }
                 }
             }
         ) { innerPadding ->
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
+                    .padding(innerPadding),
+                contentAlignment = Alignment.TopCenter
             ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = 760.dp)
+                ) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.08f))
                 if (searchExpanded || selectedTab == 1) {
                     OutlinedTextField(
@@ -643,6 +665,7 @@ fun NewChatDialog(
                             }
                         }
                     }
+                }
                 }
             }
         }

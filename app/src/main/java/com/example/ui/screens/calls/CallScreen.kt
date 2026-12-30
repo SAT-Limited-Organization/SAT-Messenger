@@ -313,8 +313,10 @@ fun ActiveCallScreen(
     val showLeaveLabel = isGroupCall && call.activeParticipantIds.count { it != currentUserId } >= 1
 
     var elapsedSeconds by remember(call.id, status) { mutableIntStateOf(0) }
+    var ringingElapsedSeconds by remember(call.id, status) { mutableIntStateOf(0) }
     LaunchedEffect(call.id, status) {
         if (status == CallStatus.ACTIVE) {
+            ringingElapsedSeconds = 0
             val answeredMs = call.answeredAt?.toDate()?.time ?: System.currentTimeMillis()
             while (true) {
                 elapsedSeconds = ((System.currentTimeMillis() - answeredMs) / 1000L)
@@ -322,13 +324,28 @@ fun ActiveCallScreen(
                     .coerceAtLeast(0)
                 delay(1000L)
             }
+        } else if (status == CallStatus.RINGING && call.callerId == currentUserId) {
+            elapsedSeconds = 0
+            val startedMs = call.ringStartTimeMs() ?: System.currentTimeMillis()
+            val maxSeconds = (CallSession.CALL_NO_RESPONSE_TIMEOUT_MS / 1000L).toInt()
+            while (true) {
+                ringingElapsedSeconds = ((System.currentTimeMillis() - startedMs) / 1000L)
+                    .toInt()
+                    .coerceIn(0, maxSeconds)
+                delay(1000L)
+            }
         } else {
             elapsedSeconds = 0
+            ringingElapsedSeconds = 0
         }
     }
 
     val statusText = when (status) {
-        CallStatus.RINGING -> if (call.callerId == currentUserId) "Ringing..." else "Incoming..."
+        CallStatus.RINGING -> if (call.callerId == currentUserId) {
+            "Ringing... ${formatCallElapsed(ringingElapsedSeconds)} / 5:00"
+        } else {
+            "Incoming..."
+        }
         CallStatus.ACTIVE -> if (mediaState.connectionStateLabel == "Connected") {
             "Connected"
         } else {

@@ -414,3 +414,25 @@ fun ErrorCard(
         }
     }
 }
+
+@Composable
+fun BetaVersionBadge(
+    label: String = com.example.BuildConfig.VERSION_LABEL.uppercase(),
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = SatElectricBlue.copy(alpha = 0.16f),
+        modifier = modifier.testTag("version_beta_badge")
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = SatElectricBlue,
+            letterSpacing = 0.5.sp,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+        )
+    }
+}
+

@@ -192,7 +192,7 @@ class BackgroundNotificationWorker(
 
         private const val MAX_RETRY_ATTEMPTS = 4
         private const val MAX_MESSAGE_AGE_MS = 24L * 60L * 60L * 1000L
-        private const val MAX_RING_AGE_MS = 120_000L
+        private const val MAX_RING_AGE_MS = CallSession.CALL_NO_RESPONSE_TIMEOUT_MS
 
         private data class QueryFetchResult(
             val snapshot: QuerySnapshot?,
@@ -289,6 +289,22 @@ class BackgroundNotificationWorker(
 
                 "message" -> {
                     if (chatId.isBlank()) return false
+                    if (db != null) {
+                        val isMuted = runCatching {
+                            db.collection("users").document(uid)
+                                .collection("chatSessions").document(chatId)
+                                .get(Source.SERVER).await()
+                                .getBoolean("isMuted") == true
+                        }.getOrElse {
+                            runCatching {
+                                db.collection("users").document(uid)
+                                    .collection("chatSessions").document(chatId)
+                                    .get(Source.DEFAULT).await()
+                                    .getBoolean("isMuted") == true
+                            }.getOrDefault(false)
+                        }
+                        if (isMuted) return false
+                    }
                     val senderId = data.getString(KEY_FCM_SENDER_ID).orEmpty()
                     if (senderId.isNotBlank() && (senderId == uid || blockedIds.contains(senderId))) {
                         return false
@@ -360,6 +376,14 @@ class BackgroundNotificationWorker(
                 ?.toSet()
                 .orEmpty()
 
+            val mutedChatIds = fetchQuery(db.collection("users").document(uid).collection("chatSessions"))
+                .snapshot
+                ?.documents
+                ?.filter { it.getBoolean("isMuted") == true }
+                ?.map { doc -> doc.getString("chatId")?.takeIf { it.isNotBlank() } ?: doc.id }
+                ?.toSet()
+                .orEmpty()
+
             val directoryUsers = fetchQuery(db.collection("users").limit(200))
                 .snapshot
                 ?.toObjects(UserProfile::class.java)
@@ -392,6 +416,7 @@ class BackgroundNotificationWorker(
             val candidatePairs = mutableListOf<Pair<Chat, Message>>()
             for (chat in allChats) {
                 if (chat.id.isBlank()) continue
+                if (chat.id in mutedChatIds) continue
                 val collection = if (chat.type == "group" && groupRooms.any { it.id == chat.id }) {
                     "chatRooms"
                 } else {
@@ -416,7 +441,8 @@ class BackgroundNotificationWorker(
                             msg.senderId != uid &&
                             !blockedIds.contains(msg.senderId) &&
                             msg.readBy[uid] != true &&
-                            !msg.deleted
+                            !msg.deleted &&
+                            !msg.isExpired(nowMs)
                     }
 
                 if (unreadLatest != null) {

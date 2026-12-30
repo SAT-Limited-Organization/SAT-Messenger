@@ -63,7 +63,10 @@ class SocialFeaturesRepository(private val db: FirebaseFirestore) {
         userAvatarUrl: String?,
         text: String?,
         mediaUrl: String?,
-        backgroundColor: String? = "#0A2540"
+        backgroundColor: String? = "#0A2540",
+        scopeType: String = StatusItem.STATUS_SCOPE_PERSONAL,
+        targetId: String? = null,
+        targetName: String? = null
     ): Result<String> {
         val uid = requireUserId()
         val statusId = UUID.randomUUID().toString()
@@ -74,6 +77,17 @@ class SocialFeaturesRepository(private val db: FirebaseFirestore) {
             if (cleanText == null && cleanMedia == null) {
                 return Result.failure(IllegalArgumentException("Enter status text or attach media before sharing."))
             }
+            val normalizedScope = when (scopeType.trim().lowercase()) {
+                "group", "subgroup" -> StatusItem.STATUS_SCOPE_GROUP
+                "community" -> StatusItem.STATUS_SCOPE_COMMUNITY
+                "channel" -> StatusItem.STATUS_SCOPE_CHANNEL
+                else -> StatusItem.STATUS_SCOPE_PERSONAL
+            }
+            val cleanTargetId = targetId?.trim()?.takeIf { it.isNotBlank() }?.take(128)
+            val cleanTargetName = targetName?.trim()?.takeIf { it.isNotBlank() }?.take(120)
+            if (normalizedScope != StatusItem.STATUS_SCOPE_PERSONAL && cleanTargetId == null) {
+                return Result.failure(IllegalArgumentException("Select a target $normalizedScope before sharing status."))
+            }
             val safeUserName = userName.trim().ifBlank { "SAT Member" }.take(100)
             val nowMs = System.currentTimeMillis()
             val expiresAtDate = Date(nowMs + 24 * 60 * 60 * 1000L) // 24 hours later
@@ -81,10 +95,15 @@ class SocialFeaturesRepository(private val db: FirebaseFirestore) {
                 "id" to statusId,
                 "userId" to uid,
                 "userName" to safeUserName,
+                "scopeType" to normalizedScope,
                 "viewerIds" to emptyList<String>(),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "expiresAt" to Timestamp(expiresAtDate)
             )
+            if (normalizedScope != StatusItem.STATUS_SCOPE_PERSONAL && cleanTargetId != null) {
+                payload["targetId"] = cleanTargetId
+                cleanTargetName?.let { payload["targetName"] = it }
+            }
             userAvatarUrl?.takeIf { it.isNotBlank() }?.let { payload["userAvatarUrl"] = it }
             cleanText?.let { payload["text"] = it.take(1000) }
             cleanMedia?.let { payload["mediaUrl"] = it }
@@ -92,6 +111,8 @@ class SocialFeaturesRepository(private val db: FirebaseFirestore) {
 
             db.collection("statuses").document(statusId).set(payload).await()
             Result.success(statusId)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)

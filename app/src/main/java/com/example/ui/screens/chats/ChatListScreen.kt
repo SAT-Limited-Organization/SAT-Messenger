@@ -16,27 +16,35 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddComment
@@ -58,6 +66,7 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Message
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.People
@@ -65,6 +74,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -85,6 +95,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -127,6 +140,7 @@ import com.example.data.model.FriendRequest
 import com.example.data.model.StatusItem
 import com.example.data.model.UserProfile
 import com.example.data.repository.DeviceContactMatch
+import com.example.data.repository.SatAiMessage
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.UserAvatar
 import com.example.ui.screens.calls.CallsHistoryScreen
@@ -168,10 +182,12 @@ fun ChatListScreen(
     onDeleteChat: ((String) -> Unit)? = null,
     onClearChat: ((String) -> Unit)? = null,
     onTogglePinChat: ((chatId: String, isPinned: Boolean) -> Unit)? = null,
+    onToggleMuteChat: ((chatId: String, isMuted: Boolean) -> Unit)? = null,
     onProfileClick: () -> Unit,
     onNewChatClick: () -> Unit,
     onManualClick: () -> Unit,
     onPostStatus: (text: String?, mediaUrl: String?, backgroundColor: String?) -> Unit,
+    onPostScopedStatus: ((text: String?, mediaUrl: String?, backgroundColor: String?, scopeType: String, targetId: String?, targetName: String?) -> Unit)? = null,
     onDeleteStatus: (String) -> Unit,
     onMarkStatusViewed: (String) -> Unit,
     onReplyToStatus: (authorId: String, text: String) -> Unit,
@@ -225,6 +241,8 @@ fun ChatListScreen(
     onOpenChatThemes: (() -> Unit)? = null,
     onOpenVideoTutorials: (() -> Unit)? = null,
     onOpenTermsOfService: (() -> Unit)? = null,
+    onOpenLiveTranslation: (() -> Unit)? = null,
+    satAiLastMessage: SatAiMessage? = null,
     modifier: Modifier = Modifier
 ) {
     var selectedNavTab by remember { mutableStateOf(MainNavTab.CHATS) }
@@ -287,8 +305,30 @@ fun ChatListScreen(
         )
     }
 
-    Scaffold(
-        topBar = {
+    val missedCallsCount = remember(calls, currentUserId) {
+        calls.count { session ->
+            val st = session.resolvedStatus()
+            if (session.isGroupOrCommunityCall()) {
+                session.callerId != currentUserId &&
+                    !session.activeParticipantIds.contains(currentUserId) &&
+                    (st == CallStatus.MISSED || st == CallStatus.DECLINED || session.declinedParticipantIds.contains(currentUserId))
+            } else {
+                session.calleeId == currentUserId &&
+                    (st == CallStatus.MISSED || st == CallStatus.DECLINED)
+            }
+        }
+    }
+
+    val incomingFriendRequestsCount = remember(friendRequests, currentUserId) {
+        friendRequests.count { it.status == "pending" && it.toUserId == currentUserId }
+    }
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val useNavigationRail = maxWidth >= 600.dp
+
+        Scaffold(
+            contentWindowInsets = WindowInsets.safeDrawing,
+            topBar = {
             TopAppBar(
                 title = {
                     if (isSearchActive && selectedNavTab == MainNavTab.CHATS) {
@@ -380,6 +420,19 @@ fun ChatListScreen(
                                     onOpenSatAi()
                                 }
                             )
+                            if (onOpenLiveTranslation != null) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.live_translation_menu_label)) },
+                                    leadingIcon = {
+                                        Icon(Icons.Default.Translate, contentDescription = null, tint = SatTeal)
+                                    },
+                                    onClick = {
+                                        showTopOverflowMenu = false
+                                        onOpenLiveTranslation()
+                                    },
+                                    modifier = Modifier.testTag("topbar_live_translation_button")
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text("Join via Invite Link") },
                                 leadingIcon = {
@@ -465,181 +518,165 @@ fun ChatListScreen(
             )
         },
         bottomBar = {
-            NavigationBar(
-                containerColor = MaterialTheme.colorScheme.surface,
-                modifier = Modifier.testTag("whatsapp_bottom_navigation")
-            ) {
-                NavigationBarItem(
-                    selected = selectedNavTab == MainNavTab.CHATS,
-                    onClick = { selectedNavTab = MainNavTab.CHATS },
-                    icon = {
-                        BadgedBox(
-                            badge = {
-                                if (totalUnreadCount > 0) {
-                                    Badge(
-                                        containerColor = SatOnlineGreen,
-                                        contentColor = Color.White
-                                    ) {
-                                        Text(if (totalUnreadCount > 99) "99+" else totalUnreadCount.toString())
+            if (!useNavigationRail) {
+                NavigationBar(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.testTag("whatsapp_bottom_navigation")
+                ) {
+                    NavigationBarItem(
+                        selected = selectedNavTab == MainNavTab.CHATS,
+                        onClick = { selectedNavTab = MainNavTab.CHATS },
+                        icon = {
+                            BadgedBox(
+                                badge = {
+                                    if (totalUnreadCount > 0) {
+                                        Badge(
+                                            containerColor = SatOnlineGreen,
+                                            contentColor = Color.White
+                                        ) {
+                                            Text(if (totalUnreadCount > 99) "99+" else totalUnreadCount.toString())
+                                        }
                                     }
                                 }
+                            ) {
+                                Icon(imageVector = Icons.Default.Chat, contentDescription = "Chats")
                             }
-                        ) {
-                            Icon(imageVector = Icons.Default.Chat, contentDescription = "Chats")
-                        }
-                    },
-                    label = {
-                        Text(
-                            text = "Chats",
-                            fontWeight = if (selectedNavTab == MainNavTab.CHATS) FontWeight.Bold else FontWeight.Normal,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = SatOnlineGreen,
-                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                        indicatorColor = SatOnlineGreen.copy(alpha = 0.20f)
-                    ),
-                    modifier = Modifier.testTag("tab_chats")
-                )
-
-                NavigationBarItem(
-                    selected = selectedNavTab == MainNavTab.UPDATES,
-                    onClick = { selectedNavTab = MainNavTab.UPDATES },
-                    icon = { Icon(imageVector = Icons.Default.DonutLarge, contentDescription = "Updates") },
-                    label = {
-                        Text(
-                            text = "Updates",
-                            fontWeight = if (selectedNavTab == MainNavTab.UPDATES) FontWeight.Bold else FontWeight.Normal,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = SatOnlineGreen,
-                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                        indicatorColor = SatOnlineGreen.copy(alpha = 0.20f)
-                    ),
-                    modifier = Modifier.testTag("tab_updates")
-                )
-
-                NavigationBarItem(
-                    selected = selectedNavTab == MainNavTab.COMMUNITIES,
-                    onClick = { selectedNavTab = MainNavTab.COMMUNITIES },
-                    icon = { Icon(imageVector = Icons.Default.Groups, contentDescription = "Communities") },
-                    label = {
-                        Text(
-                            text = "Communities",
-                            fontWeight = if (selectedNavTab == MainNavTab.COMMUNITIES) FontWeight.Bold else FontWeight.Normal,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = SatOnlineGreen,
-                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                        indicatorColor = SatOnlineGreen.copy(alpha = 0.20f)
-                    ),
-                    modifier = Modifier.testTag("tab_communities")
-                )
-
-                val missedCallsCount = remember(calls, currentUserId) {
-                    calls.count { session ->
-                        val st = session.resolvedStatus()
-                        if (session.isGroupOrCommunityCall()) {
-                            session.callerId != currentUserId &&
-                                !session.activeParticipantIds.contains(currentUserId) &&
-                                (st == CallStatus.MISSED || st == CallStatus.DECLINED || session.declinedParticipantIds.contains(currentUserId))
-                        } else {
-                            session.calleeId == currentUserId &&
-                                (st == CallStatus.MISSED || st == CallStatus.DECLINED)
-                        }
-                    }
-                }
-
-                NavigationBarItem(
-                    selected = selectedNavTab == MainNavTab.CALLS,
-                    onClick = { selectedNavTab = MainNavTab.CALLS },
-                    icon = {
-                        BadgedBox(
-                            badge = {
-                                if (missedCallsCount > 0) {
-                                    Badge(
-                                        containerColor = SatErrorRed,
-                                        contentColor = Color.White
-                                    ) {
-                                        Text(if (missedCallsCount > 99) "99+" else missedCallsCount.toString())
-                                    }
-                                }
-                            }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Call,
-                                contentDescription = stringResource(R.string.calls_tab_label)
+                        },
+                        label = {
+                            Text(
+                                text = "Chats",
+                                fontWeight = if (selectedNavTab == MainNavTab.CHATS) FontWeight.Bold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                        }
-                    },
-                    label = {
-                        Text(
-                            text = stringResource(R.string.calls_tab_label),
-                            fontWeight = if (selectedNavTab == MainNavTab.CALLS) FontWeight.Bold else FontWeight.Normal,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = SatOnlineGreen,
-                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                        indicatorColor = SatOnlineGreen.copy(alpha = 0.20f)
-                    ),
-                    modifier = Modifier.testTag("tab_calls")
-                )
+                        },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = SatOnlineGreen,
+                            selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                            indicatorColor = SatOnlineGreen.copy(alpha = 0.20f)
+                        ),
+                        modifier = Modifier.testTag("tab_chats")
+                    )
 
-                val incomingFriendRequestsCount = remember(friendRequests, currentUserId) {
-                    friendRequests.count { it.status == "pending" && it.toUserId == currentUserId }
-                }
+                    NavigationBarItem(
+                        selected = selectedNavTab == MainNavTab.UPDATES,
+                        onClick = { selectedNavTab = MainNavTab.UPDATES },
+                        icon = { Icon(imageVector = Icons.Default.DonutLarge, contentDescription = "Updates") },
+                        label = {
+                            Text(
+                                text = "Updates",
+                                fontWeight = if (selectedNavTab == MainNavTab.UPDATES) FontWeight.Bold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = SatOnlineGreen,
+                            selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                            indicatorColor = SatOnlineGreen.copy(alpha = 0.20f)
+                        ),
+                        modifier = Modifier.testTag("tab_updates")
+                    )
 
-                NavigationBarItem(
-                    selected = selectedNavTab == MainNavTab.CONTACTS,
-                    onClick = { selectedNavTab = MainNavTab.CONTACTS },
-                    icon = {
-                        BadgedBox(
-                            badge = {
-                                if (incomingFriendRequestsCount > 0) {
-                                    Badge(
-                                        containerColor = SatElectricBlue,
-                                        contentColor = Color.White
-                                    ) {
-                                        Text(
-                                            if (incomingFriendRequestsCount > 99) "99+"
-                                            else incomingFriendRequestsCount.toString()
-                                        )
+                    NavigationBarItem(
+                        selected = selectedNavTab == MainNavTab.COMMUNITIES,
+                        onClick = { selectedNavTab = MainNavTab.COMMUNITIES },
+                        icon = { Icon(imageVector = Icons.Default.Groups, contentDescription = "Communities") },
+                        label = {
+                            Text(
+                                text = "Communities",
+                                fontWeight = if (selectedNavTab == MainNavTab.COMMUNITIES) FontWeight.Bold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = SatOnlineGreen,
+                            selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                            indicatorColor = SatOnlineGreen.copy(alpha = 0.20f)
+                        ),
+                        modifier = Modifier.testTag("tab_communities")
+                    )
+
+                    NavigationBarItem(
+                        selected = selectedNavTab == MainNavTab.CALLS,
+                        onClick = { selectedNavTab = MainNavTab.CALLS },
+                        icon = {
+                            BadgedBox(
+                                badge = {
+                                    if (missedCallsCount > 0) {
+                                        Badge(
+                                            containerColor = SatErrorRed,
+                                            contentColor = Color.White
+                                        ) {
+                                            Text(if (missedCallsCount > 99) "99+" else missedCallsCount.toString())
+                                        }
                                     }
                                 }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Call,
+                                    contentDescription = stringResource(R.string.calls_tab_label)
+                                )
                             }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.People,
-                                contentDescription = stringResource(R.string.contacts_tab_label)
+                        },
+                        label = {
+                            Text(
+                                text = stringResource(R.string.calls_tab_label),
+                                fontWeight = if (selectedNavTab == MainNavTab.CALLS) FontWeight.Bold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                        }
-                    },
-                    label = {
-                        Text(
-                            text = stringResource(R.string.contacts_tab_label),
-                            fontWeight = if (selectedNavTab == MainNavTab.CONTACTS) FontWeight.Bold else FontWeight.Normal,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = SatOnlineGreen,
-                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                        indicatorColor = SatOnlineGreen.copy(alpha = 0.20f)
-                    ),
-                    modifier = Modifier.testTag("tab_contacts")
-                )
+                        },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = SatOnlineGreen,
+                            selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                            indicatorColor = SatOnlineGreen.copy(alpha = 0.20f)
+                        ),
+                        modifier = Modifier.testTag("tab_calls")
+                    )
+
+                    NavigationBarItem(
+                        selected = selectedNavTab == MainNavTab.CONTACTS,
+                        onClick = { selectedNavTab = MainNavTab.CONTACTS },
+                        icon = {
+                            BadgedBox(
+                                badge = {
+                                    if (incomingFriendRequestsCount > 0) {
+                                        Badge(
+                                            containerColor = SatElectricBlue,
+                                            contentColor = Color.White
+                                        ) {
+                                            Text(
+                                                if (incomingFriendRequestsCount > 99) "99+"
+                                                else incomingFriendRequestsCount.toString()
+                                            )
+                                        }
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.People,
+                                    contentDescription = stringResource(R.string.contacts_tab_label)
+                                )
+                            }
+                        },
+                        label = {
+                            Text(
+                                text = stringResource(R.string.contacts_tab_label),
+                                fontWeight = if (selectedNavTab == MainNavTab.CONTACTS) FontWeight.Bold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = SatOnlineGreen,
+                            selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                            indicatorColor = SatOnlineGreen.copy(alpha = 0.20f)
+                        ),
+                        modifier = Modifier.testTag("tab_contacts")
+                    )
+                }
             }
         },
         floatingActionButton = {
@@ -709,154 +746,294 @@ fun ChatListScreen(
                 }
             }
         },
-        modifier = modifier
+        modifier = Modifier.fillMaxSize()
     ) { innerPadding ->
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            Crossfade(
-                targetState = selectedNavTab,
-                animationSpec = tween(durationMillis = 200),
-                label = "main_tab_crossfade"
-            ) { activeTab ->
-            when (activeTab) {
-                MainNavTab.CHATS -> {
-                    ChatsTabContent(
-                        chats = chats,
-                        filteredChats = filteredChats,
-                        searchQuery = searchQuery,
-                        onSearchQueryChange = { searchQuery = it },
-                        selectedFilter = selectedFilter,
-                        currentUserId = currentUserId,
-                        userProfile = userProfile,
-                        directoryUsers = directoryUsers,
-                        activeStatusUserIds = activeStatusUserIds,
-                        unreadCounts = unreadCounts,
-                        onDeleteChat = onDeleteChat,
-                        onClearChat = onClearChat,
-                        onTogglePinChat = onTogglePinChat,
-                        onFilterChange = { selectedFilter = it },
-                        onChatClick = onChatClick,
-                        onNewChatClick = onNewChatClick,
-                        onOpenSatAi = onOpenSatAi,
-                        showNotificationPermissionBanner = showNotificationPermissionBanner,
-                        onEnableNotificationsClick = onEnableNotificationsClick,
-                        onDismissNotificationBanner = onDismissNotificationBanner
+            if (useNavigationRail) {
+                NavigationRail(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .testTag("tablet_navigation_rail")
+                ) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    NavigationRailItem(
+                        selected = selectedNavTab == MainNavTab.CHATS,
+                        onClick = { selectedNavTab = MainNavTab.CHATS },
+                        icon = {
+                            BadgedBox(
+                                badge = {
+                                    if (totalUnreadCount > 0) {
+                                        Badge(containerColor = SatOnlineGreen, contentColor = Color.White) {
+                                            Text(if (totalUnreadCount > 99) "99+" else totalUnreadCount.toString())
+                                        }
+                                    }
+                                }
+                            ) {
+                                Icon(imageVector = Icons.Default.Chat, contentDescription = "Chats")
+                            }
+                        },
+                        label = { Text("Chats", maxLines = 1) },
+                        colors = NavigationRailItemDefaults.colors(
+                            selectedIconColor = SatOnlineGreen,
+                            indicatorColor = SatOnlineGreen.copy(alpha = 0.20f)
+                        ),
+                        modifier = Modifier.testTag("tab_chats")
+                    )
+                    NavigationRailItem(
+                        selected = selectedNavTab == MainNavTab.UPDATES,
+                        onClick = { selectedNavTab = MainNavTab.UPDATES },
+                        icon = { Icon(imageVector = Icons.Default.DonutLarge, contentDescription = "Updates") },
+                        label = { Text("Updates", maxLines = 1) },
+                        colors = NavigationRailItemDefaults.colors(
+                            selectedIconColor = SatOnlineGreen,
+                            indicatorColor = SatOnlineGreen.copy(alpha = 0.20f)
+                        ),
+                        modifier = Modifier.testTag("tab_updates")
+                    )
+                    NavigationRailItem(
+                        selected = selectedNavTab == MainNavTab.COMMUNITIES,
+                        onClick = { selectedNavTab = MainNavTab.COMMUNITIES },
+                        icon = { Icon(imageVector = Icons.Default.Groups, contentDescription = "Communities") },
+                        label = { Text("Communities", maxLines = 1) },
+                        colors = NavigationRailItemDefaults.colors(
+                            selectedIconColor = SatOnlineGreen,
+                            indicatorColor = SatOnlineGreen.copy(alpha = 0.20f)
+                        ),
+                        modifier = Modifier.testTag("tab_communities")
+                    )
+                    NavigationRailItem(
+                        selected = selectedNavTab == MainNavTab.CALLS,
+                        onClick = { selectedNavTab = MainNavTab.CALLS },
+                        icon = {
+                            BadgedBox(
+                                badge = {
+                                    if (missedCallsCount > 0) {
+                                        Badge(containerColor = SatErrorRed, contentColor = Color.White) {
+                                            Text(if (missedCallsCount > 99) "99+" else missedCallsCount.toString())
+                                        }
+                                    }
+                                }
+                            ) {
+                                Icon(imageVector = Icons.Default.Call, contentDescription = stringResource(R.string.calls_tab_label))
+                            }
+                        },
+                        label = { Text(stringResource(R.string.calls_tab_label), maxLines = 1) },
+                        colors = NavigationRailItemDefaults.colors(
+                            selectedIconColor = SatOnlineGreen,
+                            indicatorColor = SatOnlineGreen.copy(alpha = 0.20f)
+                        ),
+                        modifier = Modifier.testTag("tab_calls")
+                    )
+                    NavigationRailItem(
+                        selected = selectedNavTab == MainNavTab.CONTACTS,
+                        onClick = { selectedNavTab = MainNavTab.CONTACTS },
+                        icon = {
+                            BadgedBox(
+                                badge = {
+                                    if (incomingFriendRequestsCount > 0) {
+                                        Badge(containerColor = SatElectricBlue, contentColor = Color.White) {
+                                            Text(
+                                                if (incomingFriendRequestsCount > 99) "99+"
+                                                else incomingFriendRequestsCount.toString()
+                                            )
+                                        }
+                                    }
+                                }
+                            ) {
+                                Icon(imageVector = Icons.Default.People, contentDescription = stringResource(R.string.contacts_tab_label))
+                            }
+                        },
+                        label = { Text(stringResource(R.string.contacts_tab_label), maxLines = 1) },
+                        colors = NavigationRailItemDefaults.colors(
+                            selectedIconColor = SatOnlineGreen,
+                            indicatorColor = SatOnlineGreen.copy(alpha = 0.20f)
+                        ),
+                        modifier = Modifier.testTag("tab_contacts")
                     )
                 }
+            }
 
-                MainNavTab.CALLS -> {
-                    CallsHistoryScreen(
-                        currentUserId = currentUserId,
-                        calls = calls,
-                        directoryUsers = directoryUsers,
-                        onStartVoiceCall = { user -> onStartVoiceCallWithUser?.invoke(user) },
-                        onStartVideoCall = { user -> onStartVideoCallWithUser?.invoke(user) },
-                        onDeleteCallLog = onDeleteCallLog,
-                        onRedialGroupOrCommunityCall = onRedialGroupOrCommunityCall,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = 880.dp)
+                ) {
+                    Crossfade(
+                        targetState = selectedNavTab,
+                        animationSpec = tween(durationMillis = 200),
+                        label = "main_tab_crossfade"
+                    ) { activeTab ->
+                        when (activeTab) {
+                            MainNavTab.CHATS -> {
+                                ChatsTabContent(
+                                    chats = chats,
+                                    filteredChats = filteredChats,
+                                    searchQuery = searchQuery,
+                                    onSearchQueryChange = { searchQuery = it },
+                                    selectedFilter = selectedFilter,
+                                    currentUserId = currentUserId,
+                                    userProfile = userProfile,
+                                    directoryUsers = directoryUsers,
+                                    activeStatusUserIds = activeStatusUserIds,
+                                    unreadCounts = unreadCounts,
+                                    onDeleteChat = onDeleteChat,
+                                    onClearChat = onClearChat,
+                                    onTogglePinChat = onTogglePinChat,
+                                    onToggleMuteChat = onToggleMuteChat,
+                                    onFilterChange = { selectedFilter = it },
+                                    onChatClick = onChatClick,
+                                    onNewChatClick = onNewChatClick,
+                                    onOpenSatAi = onOpenSatAi,
+                                    satAiLastMessage = satAiLastMessage,
+                                    showNotificationPermissionBanner = showNotificationPermissionBanner,
+                                    onEnableNotificationsClick = onEnableNotificationsClick,
+                                    onDismissNotificationBanner = onDismissNotificationBanner
+                                )
+                            }
 
-                MainNavTab.UPDATES -> {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        TabRow(selectedTabIndex = updatesSubTab) {
-                            Tab(
-                                selected = updatesSubTab == 0,
-                                onClick = { updatesSubTab = 0 },
-                                text = { Text("Status (${statuses.size})") }
-                            )
-                            Tab(
-                                selected = updatesSubTab == 1,
-                                onClick = { updatesSubTab = 1 },
-                                text = { Text("Channels (${channels.size})") }
-                            )
-                        }
+                            MainNavTab.CALLS -> {
+                                CallsHistoryScreen(
+                                    currentUserId = currentUserId,
+                                    calls = calls,
+                                    directoryUsers = directoryUsers,
+                                    onStartVoiceCall = { user -> onStartVoiceCallWithUser?.invoke(user) },
+                                    onStartVideoCall = { user -> onStartVideoCallWithUser?.invoke(user) },
+                                    onDeleteCallLog = onDeleteCallLog,
+                                    onRedialGroupOrCommunityCall = onRedialGroupOrCommunityCall,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
 
-                        if (updatesSubTab == 0) {
-                            StatusScreen(
-                                currentUserId = currentUserId,
-                                currentUserProfile = userProfile,
-                                statuses = statuses,
-                                onPostStatus = onPostStatus,
-                                onDeleteStatus = onDeleteStatus,
-                                onMarkStatusViewed = onMarkStatusViewed,
-                                onReplyToStatus = onReplyToStatus,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            ChannelsScreen(
-                                currentUserId = currentUserId,
-                                channels = channels,
-                                onToggleFollow = onToggleFollowChannel,
-                                onCreateChannel = onCreateChannel,
-                                onOpenChannel = onOpenChannel,
-                                onShareInvite = onShareChannelInvite,
-                                onOpenJoinInvite = onOpenJoinInvite,
-                                modifier = Modifier.fillMaxSize()
-                            )
+                            MainNavTab.UPDATES -> {
+                                Column(modifier = Modifier.fillMaxSize()) {
+                                    TabRow(selectedTabIndex = updatesSubTab) {
+                                        Tab(
+                                            selected = updatesSubTab == 0,
+                                            onClick = { updatesSubTab = 0 },
+                                            text = { Text("Status (${statuses.size})") }
+                                        )
+                                        Tab(
+                                            selected = updatesSubTab == 1,
+                                            onClick = { updatesSubTab = 1 },
+                                            text = { Text("Channels (${channels.size})") }
+                                        )
+                                    }
+
+                                    if (updatesSubTab == 0) {
+                                        StatusScreen(
+                                            currentUserId = currentUserId,
+                                            currentUserProfile = userProfile,
+                                            statuses = statuses,
+                                            onPostStatus = onPostStatus,
+                                            onDeleteStatus = onDeleteStatus,
+                                            onMarkStatusViewed = onMarkStatusViewed,
+                                            onReplyToStatus = onReplyToStatus,
+                                            chats = chats,
+                                            communities = communities,
+                                            channels = channels,
+                                            onPostScopedStatus = onPostScopedStatus,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        ChannelsScreen(
+                                            currentUserId = currentUserId,
+                                            channels = channels,
+                                            onToggleFollow = onToggleFollowChannel,
+                                            onCreateChannel = onCreateChannel,
+                                            onOpenChannel = onOpenChannel,
+                                            onShareInvite = onShareChannelInvite,
+                                            onOpenJoinInvite = onOpenJoinInvite,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                }
+                            }
+
+                            MainNavTab.COMMUNITIES -> {
+                                CommunitiesScreen(
+                                    currentUserId = currentUserId,
+                                    communities = communities,
+                                    allChats = chats,
+                                    directoryUsers = directoryUsers,
+                                    onOpenChat = onChatClick,
+                                    onCreateCommunity = onCreateCommunity,
+                                    onCreateCommunityWithIcon = onCreateCommunityWithIcon,
+                                    onJoinCommunity = onJoinCommunity,
+                                    onShareCommunityInvite = onShareCommunityInvite,
+                                    onOpenJoinInvite = onOpenJoinInvite,
+                                    onToggleCommunityAdmin = onToggleCommunityAdmin,
+                                    onUpdateCommunityIcon = onUpdateCommunityIcon,
+                                    calls = calls,
+                                    onStartCommunityVoiceCall = onStartCommunityVoiceCall,
+                                    onStartCommunityVideoCall = onStartCommunityVideoCall,
+                                    onJoinActiveCall = onJoinActiveCall,
+                                    onAddCommunitySubgroup = onAddCommunitySubgroup,
+                                    onUpdateCommunitySettings = onUpdateCommunitySettings,
+                                    statuses = statuses,
+                                    onPostCommunityStatus = onPostScopedStatus?.let { postScoped ->
+                                        { community, text, mediaUrl, bgColor ->
+                                            postScoped(
+                                                text,
+                                                mediaUrl,
+                                                bgColor,
+                                                com.example.data.model.StatusItem.STATUS_SCOPE_COMMUNITY,
+                                                community.id,
+                                                community.name
+                                            )
+                                        }
+                                    },
+                                    onDeleteStatus = onDeleteStatus,
+                                    onMarkStatusViewed = onMarkStatusViewed,
+                                    openCreateDialogSignal = openCreateCommunitySignal,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+
+                            MainNavTab.CONTACTS -> {
+                                ContactsScreen(
+                                    currentUserId = currentUserId,
+                                    currentUserProfile = userProfile,
+                                    directoryUsers = directoryUsers,
+                                    savedContacts = savedContacts,
+                                    onDirectMessageUser = onDirectMessageUser,
+                                    onUpdateAvailability = onUpdateAvailability,
+                                    onToggleFriend = onToggleFriendContact,
+                                    friendRequests = friendRequests,
+                                    deviceContactMatches = deviceContactMatches,
+                                    isSyncingDeviceContacts = isSyncingDeviceContacts,
+                                    hasDeviceContactsPermission = hasDeviceContactsPermission,
+                                    deviceContactsScannedCount = deviceContactsScannedCount,
+                                    onSyncDeviceContacts = onSyncDeviceContacts,
+                                    onOpenFindFriends = onOpenFindFriends,
+                                    onSendFriendRequest = onSendFriendRequest,
+                                    onRespondToFriendRequest = onRespondToFriendRequest,
+                                    onCancelOrRemoveFriend = onCancelOrRemoveFriend,
+                                    isSyncingDirectory = isSyncingDirectory,
+                                    isDirectoryFromCache = isDirectoryFromCache,
+                                    directorySyncError = directorySyncError,
+                                    onRefreshDirectory = onRefreshDirectory,
+                                    onStartVoiceCall = onStartVoiceCallWithUser,
+                                    onStartVideoCall = onStartVideoCallWithUser,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
                         }
                     }
                 }
-
-                MainNavTab.COMMUNITIES -> {
-                    CommunitiesScreen(
-                        currentUserId = currentUserId,
-                        communities = communities,
-                        allChats = chats,
-                        directoryUsers = directoryUsers,
-                        onOpenChat = onChatClick,
-                        onCreateCommunity = onCreateCommunity,
-                        onCreateCommunityWithIcon = onCreateCommunityWithIcon,
-                        onJoinCommunity = onJoinCommunity,
-                        onShareCommunityInvite = onShareCommunityInvite,
-                        onOpenJoinInvite = onOpenJoinInvite,
-                        onToggleCommunityAdmin = onToggleCommunityAdmin,
-                        onUpdateCommunityIcon = onUpdateCommunityIcon,
-                        calls = calls,
-                        onStartCommunityVoiceCall = onStartCommunityVoiceCall,
-                        onStartCommunityVideoCall = onStartCommunityVideoCall,
-                        onJoinActiveCall = onJoinActiveCall,
-                        onAddCommunitySubgroup = onAddCommunitySubgroup,
-                        onUpdateCommunitySettings = onUpdateCommunitySettings,
-                        openCreateDialogSignal = openCreateCommunitySignal,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-
-                MainNavTab.CONTACTS -> {
-                    ContactsScreen(
-                        currentUserId = currentUserId,
-                        currentUserProfile = userProfile,
-                        directoryUsers = directoryUsers,
-                        savedContacts = savedContacts,
-                        onDirectMessageUser = onDirectMessageUser,
-                        onUpdateAvailability = onUpdateAvailability,
-                        onToggleFriend = onToggleFriendContact,
-                        friendRequests = friendRequests,
-                        deviceContactMatches = deviceContactMatches,
-                        isSyncingDeviceContacts = isSyncingDeviceContacts,
-                        hasDeviceContactsPermission = hasDeviceContactsPermission,
-                        deviceContactsScannedCount = deviceContactsScannedCount,
-                        onSyncDeviceContacts = onSyncDeviceContacts,
-                        onOpenFindFriends = onOpenFindFriends,
-                        onSendFriendRequest = onSendFriendRequest,
-                        onRespondToFriendRequest = onRespondToFriendRequest,
-                        onCancelOrRemoveFriend = onCancelOrRemoveFriend,
-                        isSyncingDirectory = isSyncingDirectory,
-                        isDirectoryFromCache = isDirectoryFromCache,
-                        directorySyncError = directorySyncError,
-                        onRefreshDirectory = onRefreshDirectory,
-                        onStartVoiceCall = onStartVoiceCallWithUser,
-                        onStartVideoCall = onStartVideoCallWithUser,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-            }
             }
         }
+    }
     }
 }
 
@@ -876,10 +1053,12 @@ private fun ChatsTabContent(
     onDeleteChat: ((String) -> Unit)? = null,
     onClearChat: ((String) -> Unit)? = null,
     onTogglePinChat: ((chatId: String, isPinned: Boolean) -> Unit)? = null,
+    onToggleMuteChat: ((chatId: String, isMuted: Boolean) -> Unit)? = null,
     onFilterChange: (String) -> Unit,
     onChatClick: (Chat) -> Unit,
     onNewChatClick: () -> Unit,
     onOpenSatAi: () -> Unit = {},
+    satAiLastMessage: SatAiMessage? = null,
     showNotificationPermissionBanner: Boolean = false,
     onEnableNotificationsClick: () -> Unit = {},
     onDismissNotificationBanner: () -> Unit = {}
@@ -1109,12 +1288,22 @@ private fun ChatsTabContent(
             }
         }
 
+        val showSatAiRow = remember(selectedFilter, searchQuery) {
+            val matchesFilter = selectedFilter == "All" || selectedFilter == "Pinned"
+            val q = searchQuery.trim()
+            val matchesQuery = q.isBlank() ||
+                "SAT Limited AI".contains(q, ignoreCase = true) ||
+                "assistant".contains(q, ignoreCase = true) ||
+                "gemini".contains(q, ignoreCase = true)
+            matchesFilter && matchesQuery
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .weight(1f)
         ) {
-            if (filteredChats.isEmpty()) {
+            if (filteredChats.isEmpty() && !showSatAiRow) {
                 EmptyStateView(
                     icon = Icons.Default.ChatBubbleOutline,
                     title = if (searchQuery.isNotBlank()) "No Matching Chats"
@@ -1134,6 +1323,15 @@ private fun ChatsTabContent(
                     contentPadding = PaddingValues(bottom = 148.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
+                    if (showSatAiRow) {
+                        item(key = "pinned_sat_ai_row") {
+                            SatLimitedAiChatRow(
+                                lastMessage = satAiLastMessage,
+                                onClick = onOpenSatAi,
+                                modifier = Modifier.animateItem()
+                            )
+                        }
+                    }
                     items(filteredChats, key = { it.id }) { chat ->
                         val isGroup = chat.type == "group"
                         val otherMemberId = chat.memberIds.firstOrNull { it != currentUserId }
@@ -1216,6 +1414,24 @@ private fun ChatsTabContent(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
+
+                                    if (chat.isMuted) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .padding(horizontal = 3.dp)
+                                                .size(16.dp)
+                                                .semantics(mergeDescendants = true) {}
+                                                .testTag("chat_muted_indicator_${chat.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.NotificationsOff,
+                                                contentDescription = stringResource(R.string.chat_muted_status),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                        }
+                                    }
 
                                     if (chat.isPinned) {
                                         Box(
@@ -1363,7 +1579,7 @@ private fun ChatsTabContent(
             onDismissRequest = { selectedChatForActions = null },
             title = { Text(chatName) },
             text = {
-                Column {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     Text("Select an action for this conversation:")
                     Spacer(modifier = Modifier.height(12.dp))
                     TextButton(
@@ -1396,6 +1612,33 @@ private fun ChatsTabContent(
                                     stringResource(R.string.chat_unpin)
                                 } else {
                                     stringResource(R.string.chat_pin_to_top)
+                                },
+                                color = SatElectricBlue,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                    if (onToggleMuteChat != null) {
+                        TextButton(
+                            onClick = {
+                                val c = targetChat
+                                selectedChatForActions = null
+                                onToggleMuteChat(c.id, !c.isMuted)
+                            },
+                            modifier = Modifier.fillMaxWidth().testTag("action_toggle_mute_chat")
+                        ) {
+                            Icon(
+                                imageVector = if (targetChat.isMuted) Icons.Default.NotificationsActive else Icons.Default.NotificationsOff,
+                                contentDescription = null,
+                                tint = SatElectricBlue,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (targetChat.isMuted) {
+                                    stringResource(R.string.unmute_chat_action)
+                                } else {
+                                    stringResource(R.string.mute_chat_action)
                                 },
                                 color = SatElectricBlue,
                                 modifier = Modifier.fillMaxWidth()
@@ -1485,6 +1728,121 @@ private fun ChatsTabContent(
                     Text("Cancel")
                 }
             }
+        )
+    }
+}
+
+@Composable
+private fun SatLimitedAiChatRow(
+    lastMessage: SatAiMessage?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val timeStr = remember(lastMessage?.timestampMs) {
+        lastMessage?.timestampMs?.let { millis ->
+            formatTimestamp(Date(millis))
+        }.orEmpty()
+    }
+    val previewText = when {
+        lastMessage != null && lastMessage.text.isNotBlank() -> lastMessage.text.trim()
+        else -> "Smart Mode • Google Search & Vision"
+    }
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(SatTeal.copy(alpha = 0.06f))
+                .clickable(onClick = onClick)
+                .padding(horizontal = 16.dp, vertical = 11.dp)
+                .testTag("sat_ai_chat_row"),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(50.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(SatTeal, SatElectricBlue)
+                        )
+                    )
+                    .border(
+                        width = 1.5.dp,
+                        color = SatTeal.copy(alpha = 0.45f),
+                        shape = CircleShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.AutoAwesome,
+                    contentDescription = "SAT Limited AI",
+                    tint = Color.White,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(14.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "SAT Limited AI",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Surface(
+                        color = SatTeal.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            text = "AI",
+                            color = SatTeal,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
+                    Icon(
+                        imageVector = Icons.Default.PushPin,
+                        contentDescription = stringResource(R.string.chat_pinned_badge),
+                        tint = SatTeal,
+                        modifier = Modifier
+                            .padding(horizontal = 4.dp)
+                            .size(13.dp)
+                    )
+                    if (timeStr.isNotBlank()) {
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = timeStr,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SatTeal,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(3.dp))
+
+                Text(
+                    text = previewText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        HorizontalDivider(
+            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.10f),
+            modifier = Modifier.padding(start = 80.dp)
         )
     }
 }

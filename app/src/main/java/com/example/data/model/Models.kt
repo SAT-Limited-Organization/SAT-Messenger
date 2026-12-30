@@ -124,7 +124,11 @@ data class ChatSession(
     @get:PropertyName("isPinned")
     @field:PropertyName("isPinned")
     val isPinned: Boolean = false,
+    @get:PropertyName("isMuted")
+    @field:PropertyName("isMuted")
+    val isMuted: Boolean = false,
     val pinnedAtMs: Long? = null,
+    val lastLocalReadAtMs: Long? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
@@ -147,7 +151,15 @@ data class Chat(
     @get:PropertyName("isPinned")
     @field:PropertyName("isPinned")
     val isPinned: Boolean = false,
+    @get:PropertyName("isMuted")
+    @field:PropertyName("isMuted")
+    val isMuted: Boolean = false,
     val pinnedAtMs: Long? = null,
+    val lastLocalReadAtMs: Long? = null,
+    val disappearingTimerSeconds: Long = 0L,
+    val pinnedMessageId: String? = null,
+    val pinnedMessageText: String? = null,
+    val pinnedMessageSender: String? = null,
     @ServerTimestamp val lastTimestamp: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -200,6 +212,10 @@ data class ChatRoom(
     val lastSenderId: String? = null,
     val lastSenderName: String? = null,
     val isTyping: Map<String, Boolean> = emptyMap(),
+    val disappearingTimerSeconds: Long = 0L,
+    val pinnedMessageId: String? = null,
+    val pinnedMessageText: String? = null,
+    val pinnedMessageSender: String? = null,
     @ServerTimestamp val lastTimestamp: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -219,6 +235,10 @@ data class ChatRoom(
         lastSenderName = lastSenderName,
         isTyping = isTyping,
         participantNames = emptyMap(),
+        disappearingTimerSeconds = disappearingTimerSeconds,
+        pinnedMessageId = pinnedMessageId,
+        pinnedMessageText = pinnedMessageText,
+        pinnedMessageSender = pinnedMessageSender,
         lastTimestamp = lastTimestamp,
         createdAt = createdAt,
         updatedAt = updatedAt
@@ -232,21 +252,36 @@ data class Message(
     val senderId: String = "",
     val senderName: String = "",
     val text: String = "",
-    val type: String = "text", // "text", "image", "file", "audio"
+    val type: String = "text", // "text", "image", "file", "audio", "video", "sticker", "gif", "poll"
     val attachmentUrl: String? = null,
     val fileName: String? = null,
     val fileSize: Long? = null,
     val durationSeconds: Int? = null,
+    val pollQuestion: String? = null,
+    val pollOptions: List<String> = emptyList(),
+    val pollVotes: Map<String, List<String>> = emptyMap(), // userId -> list of option index strings
+    val pollAllowMultiple: Boolean = false,
+    val pollClosed: Boolean = false,
     val replyToId: String? = null,
     val replyToText: String? = null,
     val replyToSender: String? = null,
     val status: String = "sent", // "sent", "delivered", "read"
     val readBy: Map<String, Boolean> = emptyMap(),
+    val readAt: Map<String, Timestamp> = emptyMap(),
+    val deliveredBy: Map<String, Boolean> = emptyMap(),
+    val deliveredAt: Map<String, Timestamp> = emptyMap(),
     val reactions: Map<String, String> = emptyMap(), // userId -> emoji
     val memberIds: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
-    val deleted: Boolean = false
+    val deleted: Boolean = false,
+    val edited: Boolean = false,
+    val editedAt: Timestamp? = null,
+    val expiresAt: Timestamp? = null
 ) {
+    fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean {
+        val expiry = expiresAt?.toDate()?.time ?: return false
+        return nowMs >= expiry
+    }
     fun getReactionsGrouped(): Map<String, List<String>> {
         if (reactions.isEmpty()) return emptyMap()
         val grouped = mutableMapOf<String, MutableList<String>>()
@@ -265,6 +300,86 @@ data class Message(
     fun getUserReaction(userId: String): String? {
         return reactions[userId]
     }
+
+    fun getPollVoterIdsForOption(optionIndex: Int): List<String> {
+        val key = optionIndex.toString()
+        return pollVotes.entries
+            .filter { (_, selections) -> selections.contains(key) }
+            .map { it.key }
+    }
+
+    fun getPollOptionVoteCount(optionIndex: Int): Int {
+        return getPollVoterIdsForOption(optionIndex).size
+    }
+
+    fun hasUserVotedOption(userId: String, optionIndex: Int): Boolean {
+        return pollVotes[userId]?.contains(optionIndex.toString()) == true
+    }
+
+    fun totalPollVotes(): Int {
+        return pollVotes.values.sumOf { selections ->
+            selections.distinct().count { idx ->
+                idx.toIntOrNull()?.let { it in pollOptions.indices } == true
+            }
+        }
+    }
+
+    fun uniquePollVoterCount(): Int {
+        return pollVotes.entries.count { (_, selections) ->
+            selections.any { idx ->
+                idx.toIntOrNull()?.let { it in pollOptions.indices } == true
+            }
+        }
+    }
+
+    fun readRecipientIds(): List<String> {
+        val ids = linkedSetOf<String>()
+        readBy.forEach { (uid, read) ->
+            if (read && uid.isNotBlank() && uid != senderId) ids.add(uid)
+        }
+        readAt.keys.forEach { uid ->
+            if (uid.isNotBlank() && uid != senderId) ids.add(uid)
+        }
+        return ids.toList()
+    }
+
+    fun deliveredRecipientIds(): List<String> {
+        val ids = linkedSetOf<String>()
+        deliveredBy.forEach { (uid, delivered) ->
+            if (delivered && uid.isNotBlank() && uid != senderId) ids.add(uid)
+        }
+        deliveredAt.keys.forEach { uid ->
+            if (uid.isNotBlank() && uid != senderId) ids.add(uid)
+        }
+        ids.addAll(readRecipientIds())
+        return ids.toList()
+    }
+
+    fun deliveredOnlyRecipientIds(): List<String> {
+        val readers = readRecipientIds().toSet()
+        return deliveredRecipientIds().filterNot { it in readers }
+    }
+
+    fun effectiveReadTimestampFor(userId: String): Timestamp? = readAt[userId]
+
+    fun effectiveDeliveredTimestampFor(userId: String): Timestamp? =
+        deliveredAt[userId] ?: readAt[userId]
+
+    fun latestReadTimestamp(): Timestamp? =
+        readRecipientIds()
+            .mapNotNull { effectiveReadTimestampFor(it) }
+            .maxByOrNull { it.toDate().time }
+
+    fun latestDeliveredTimestamp(): Timestamp? =
+        deliveredRecipientIds()
+            .mapNotNull { effectiveDeliveredTimestampFor(it) }
+            .maxByOrNull { it.toDate().time }
+
+    fun resolvedDeliveryStatus(): String = when {
+        readRecipientIds().isNotEmpty() || status == "read" -> "read"
+        deliveredRecipientIds().isNotEmpty() || status == "delivered" -> "delivered"
+        else -> "sent"
+    }
 }
 
 @IgnoreExtraProperties
@@ -273,13 +388,38 @@ data class StatusItem(
     val userId: String = "",
     val userName: String = "",
     val userAvatarUrl: String? = null,
+    val scopeType: String = STATUS_SCOPE_PERSONAL, // "personal", "group", "community", "channel"
+    val targetId: String? = null,
+    val targetName: String? = null,
     val text: String? = null,
     val mediaUrl: String? = null,
     val backgroundColor: String? = "#0A2540",
     val viewerIds: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val expiresAt: Timestamp? = null
-)
+) {
+    fun resolvedScopeType(): String {
+        return when (scopeType.trim().lowercase()) {
+            "group", "subgroup" -> STATUS_SCOPE_GROUP
+            "community" -> STATUS_SCOPE_COMMUNITY
+            "channel" -> STATUS_SCOPE_CHANNEL
+            else -> STATUS_SCOPE_PERSONAL
+        }
+    }
+
+    fun isScopedStatus(): Boolean = resolvedScopeType() != STATUS_SCOPE_PERSONAL
+
+    fun canDelete(currentUserId: String, isTargetAdmin: Boolean = false): Boolean {
+        return currentUserId.isNotBlank() && (userId == currentUserId || isTargetAdmin)
+    }
+
+    companion object {
+        const val STATUS_SCOPE_PERSONAL = "personal"
+        const val STATUS_SCOPE_GROUP = "group"
+        const val STATUS_SCOPE_COMMUNITY = "community"
+        const val STATUS_SCOPE_CHANNEL = "channel"
+    }
+}
 
 @IgnoreExtraProperties
 data class Channel(
@@ -462,6 +602,25 @@ data class CallSession(
 
     fun peerAvatarUrl(currentUserId: String): String? =
         if (callerId == currentUserId) calleeAvatarUrl else callerAvatarUrl
+
+    fun ringStartTimeMs(): Long? =
+        startedAt?.toDate()?.time ?: createdAt?.toDate()?.time
+
+    fun hasExceededNoResponseTimeout(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (resolvedStatus() != CallStatus.RINGING) return false
+        val startMs = ringStartTimeMs() ?: return false
+        return (nowMs - startMs) >= CALL_NO_RESPONSE_TIMEOUT_MS
+    }
+
+    fun remainingNoResponseTimeoutMs(nowMs: Long = System.currentTimeMillis()): Long {
+        if (resolvedStatus() != CallStatus.RINGING) return 0L
+        val startMs = ringStartTimeMs() ?: return CALL_NO_RESPONSE_TIMEOUT_MS
+        return (CALL_NO_RESPONSE_TIMEOUT_MS - (nowMs - startMs)).coerceAtLeast(0L)
+    }
+
+    companion object {
+        const val CALL_NO_RESPONSE_TIMEOUT_MS = 5 * 60 * 1000L // 5 minutes
+    }
 }
 
 @IgnoreExtraProperties

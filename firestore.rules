@@ -117,14 +117,20 @@ service cloud.firestore {
              (!('lastSenderName' in data) || data.lastSenderName == null || (data.lastSenderName is string && data.lastSenderName.size() <= 100)) &&
              (!('isTyping' in data) || data.isTyping == null || data.isTyping is map || data.isTyping is bool) &&
              (!('isPinned' in data) || data.isPinned is bool) &&
+             (!('disappearingTimerSeconds' in data) || data.disappearingTimerSeconds == null || data.disappearingTimerSeconds in [0, 86400, 604800, 7776000]) &&
+             (!('pinnedMessageId' in data) || data.pinnedMessageId == null || (data.pinnedMessageId is string && data.pinnedMessageId.size() <= 128)) &&
+             (!('pinnedMessageText' in data) || data.pinnedMessageText == null || (data.pinnedMessageText is string && data.pinnedMessageText.size() <= 300)) &&
+             (!('pinnedMessageSender' in data) || data.pinnedMessageSender == null || (data.pinnedMessageSender is string && data.pinnedMessageSender.size() <= 100)) &&
              (!('lastTimestamp' in data) || data.lastTimestamp == null || data.lastTimestamp is timestamp) &&
              (!('updatedAt' in data) || data.updatedAt == null || data.updatedAt is timestamp);
     }
 
     function isValidChatSession(data) {
       return data.chatId is string && data.chatId.size() > 0 && data.chatId.size() <= 128 &&
-             data.isPinned is bool &&
+             (!('isPinned' in data) || data.isPinned is bool) &&
+             (!('isMuted' in data) || data.isMuted is bool) &&
              (!('pinnedAtMs' in data) || data.pinnedAtMs == null || (data.pinnedAtMs is int && data.pinnedAtMs >= 0)) &&
+             (!('lastLocalReadAtMs' in data) || data.lastLocalReadAtMs == null || (data.lastLocalReadAtMs is int && data.lastLocalReadAtMs >= 0)) &&
              (!('updatedAt' in data) || data.updatedAt == null || data.updatedAt is timestamp);
     }
 
@@ -142,6 +148,10 @@ service cloud.firestore {
              (!('lastSenderName' in data) || data.lastSenderName == null || (data.lastSenderName is string && data.lastSenderName.size() <= 100)) &&
              (!('isTyping' in data) || data.isTyping == null || data.isTyping is map || data.isTyping is bool) &&
              (!('isPinned' in data) || data.isPinned is bool) &&
+             (!('disappearingTimerSeconds' in data) || data.disappearingTimerSeconds == null || data.disappearingTimerSeconds in [0, 86400, 604800, 7776000]) &&
+             (!('pinnedMessageId' in data) || data.pinnedMessageId == null || (data.pinnedMessageId is string && data.pinnedMessageId.size() <= 128)) &&
+             (!('pinnedMessageText' in data) || data.pinnedMessageText == null || (data.pinnedMessageText is string && data.pinnedMessageText.size() <= 300)) &&
+             (!('pinnedMessageSender' in data) || data.pinnedMessageSender == null || (data.pinnedMessageSender is string && data.pinnedMessageSender.size() <= 100)) &&
              (!('lastTimestamp' in data) || data.lastTimestamp == null || data.lastTimestamp is timestamp) &&
              (!('updatedAt' in data) || data.updatedAt == null || data.updatedAt is timestamp);
     }
@@ -153,18 +163,76 @@ service cloud.firestore {
              data.senderName is string && data.senderName.size() <= 100 &&
              data.text is string && data.text.size() <= 10000 &&
              data.memberIds is list && data.memberIds.size() <= 100 &&
-             (!('type' in data) || data.type in ['text', 'image', 'file', 'audio', 'video', 'sticker', 'gif']) &&
+             (!('type' in data) || data.type in ['text', 'image', 'file', 'audio', 'video', 'sticker', 'gif', 'poll']) &&
              (!('attachmentUrl' in data) || data.attachmentUrl == null || (data.attachmentUrl is string && data.attachmentUrl.size() <= 500000)) &&
              (!('replyToId' in data) || data.replyToId == null || (data.replyToId is string && data.replyToId.size() <= 128)) &&
              (!('replyToText' in data) || data.replyToText == null || (data.replyToText is string && data.replyToText.size() <= 500)) &&
              (!('replyToSender' in data) || data.replyToSender == null || (data.replyToSender is string && data.replyToSender.size() <= 100)) &&
              (!('status' in data) || data.status in ['sent', 'delivered', 'read']) &&
              (!('readBy' in data) || data.readBy == null || data.readBy is map || (data.readBy is list && data.readBy.size() <= 100)) &&
+             (!('readAt' in data) || data.readAt == null || (data.readAt is map && data.readAt.size() <= 100)) &&
+             (!('deliveredBy' in data) || data.deliveredBy == null || (data.deliveredBy is map && data.deliveredBy.size() <= 100)) &&
+             (!('deliveredAt' in data) || data.deliveredAt == null || (data.deliveredAt is map && data.deliveredAt.size() <= 100)) &&
              (!('reactions' in data) || data.reactions == null || data.reactions is map) &&
              (!('fileName' in data) || data.fileName == null || (data.fileName is string && data.fileName.size() <= 250)) &&
              (!('fileSize' in data) || data.fileSize == null || data.fileSize is int) &&
              (!('durationSeconds' in data) || data.durationSeconds == null || (data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 600)) &&
-             (!('deleted' in data) || data.deleted is bool);
+             (!('pollQuestion' in data) || data.pollQuestion == null || (data.pollQuestion is string && data.pollQuestion.size() <= 280)) &&
+             (!('pollOptions' in data) || data.pollOptions == null || (data.pollOptions is list && data.pollOptions.size() <= 6)) &&
+             (!('pollVotes' in data) || data.pollVotes == null || (data.pollVotes is map && data.pollVotes.size() <= 200)) &&
+             (!('pollAllowMultiple' in data) || data.pollAllowMultiple is bool) &&
+             (!('pollClosed' in data) || data.pollClosed is bool) &&
+             (!('type' in data) || data.type != 'poll' || (
+               'pollQuestion' in data && data.pollQuestion is string && data.pollQuestion.size() >= 1 &&
+               'pollOptions' in data && data.pollOptions is list && data.pollOptions.size() >= 2
+             )) &&
+             (!('deleted' in data) || data.deleted is bool) &&
+             (!('edited' in data) || data.edited is bool) &&
+             (!('editedAt' in data) || data.editedAt == null || (data.editedAt is timestamp && data.editedAt <= request.time)) &&
+             (!('expiresAt' in data) || data.expiresAt == null || data.expiresAt is timestamp);
+    }
+
+    function isValidPollVotesChange(oldData, newData) {
+      let hasOldVotes = ('pollVotes' in oldData) && oldData.pollVotes != null;
+      let votesOk = !hasOldVotes
+        ? newData.pollVotes.keys().hasOnly([request.auth.uid])
+        : newData.pollVotes.diff(oldData.pollVotes).affectedKeys().hasOnly([request.auth.uid]);
+      let myVoteOk = !(request.auth.uid in newData.pollVotes) || (
+        newData.pollVotes[request.auth.uid] is list &&
+        newData.pollVotes[request.auth.uid].size() <= oldData.pollOptions.size() &&
+        (('pollAllowMultiple' in oldData && oldData.pollAllowMultiple == true) ||
+         newData.pollVotes[request.auth.uid].size() <= 1)
+      );
+      return ('type' in oldData && oldData.type == 'poll') &&
+             (!('deleted' in oldData) || oldData.deleted == false) &&
+             (!('pollClosed' in oldData) || oldData.pollClosed == false) &&
+             votesOk &&
+             myVoteOk;
+    }
+
+    function canUpdateMessage(oldData, newData) {
+      let changed = newData.diff(oldData).affectedKeys();
+      let isPoll = ('type' in oldData && oldData.type == 'poll');
+      let notDeleted = !('deleted' in oldData) || oldData.deleted == false;
+      let isDeleting = ('deleted' in newData) && newData.deleted == true;
+      let onlyPollMeta = changed.hasOnly(['pollVotes']) || changed.hasOnly(['pollClosed']);
+      return request.auth.uid in oldData.memberIds &&
+             newData.senderId == oldData.senderId &&
+             newData.chatId == oldData.chatId &&
+             newData.createdAt == oldData.createdAt &&
+             !changed.hasAny(['type', 'pollQuestion', 'pollOptions', 'pollAllowMultiple']) &&
+             (!changed.hasAny(['text', 'edited', 'editedAt', 'deleted']) || request.auth.uid == oldData.senderId) &&
+             (!changed.hasAny(['edited', 'editedAt']) || (!isPoll && notDeleted && newData.text.size() > 0)) &&
+             (!(isPoll && changed.hasAny(['text'])) || isDeleting) &&
+             (!changed.hasAny(['pollClosed']) || (
+               request.auth.uid == oldData.senderId &&
+               isPoll &&
+               notDeleted &&
+               (!('pollClosed' in oldData) || oldData.pollClosed == false) &&
+               newData.pollClosed == true
+             )) &&
+             (!changed.hasAny(['pollVotes']) || isValidPollVotesChange(oldData, newData)) &&
+             (onlyPollMeta || isValidMessage(newData));
     }
 
     function isValidReport(data) {
@@ -176,6 +244,15 @@ service cloud.firestore {
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
+    function isStatusScopeValid(data) {
+      let hasScope = 'scopeType' in data && data.scopeType != null;
+      let scope = hasScope ? data.scopeType : 'personal';
+      let hasTarget = 'targetId' in data && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128;
+      return scope in ['personal', 'group', 'community', 'channel'] &&
+             (!('targetName' in data) || data.targetName == null || (data.targetName is string && data.targetName.size() <= 120)) &&
+             (scope == 'personal' ? (!('targetId' in data) || data.targetId == null || data.targetId == '') : hasTarget);
+    }
+
     function isValidStatus(data) {
       return data.id is string && data.id.size() <= 128 &&
              data.userId is string && data.userId.size() <= 128 &&
@@ -184,7 +261,45 @@ service cloud.firestore {
              (!('text' in data) || data.text == null || (data.text is string && data.text.size() <= 1000)) &&
              (!('mediaUrl' in data) || data.mediaUrl == null || (data.mediaUrl is string && data.mediaUrl.size() <= 500000)) &&
              (!('backgroundColor' in data) || data.backgroundColor == null || (data.backgroundColor is string && data.backgroundColor.size() <= 20)) &&
-             (!('viewerIds' in data) || data.viewerIds == null || (data.viewerIds is list && data.viewerIds.size() <= 500));
+             (!('viewerIds' in data) || data.viewerIds == null || (data.viewerIds is list && data.viewerIds.size() <= 500)) &&
+             isStatusScopeValid(data);
+    }
+
+    function isDocAdmin(docData) {
+      return request.auth.uid == docData.creatorId ||
+             ('adminIds' in docData && docData.adminIds is list && request.auth.uid in docData.adminIds);
+    }
+
+    function isChannelAdmin(channelId) {
+      let path = /databases/$(database)/documents/channels/$(channelId);
+      return exists(path) && isDocAdmin(get(path).data);
+    }
+
+    function isCommunityAdmin(communityId) {
+      let path = /databases/$(database)/documents/communities/$(communityId);
+      return exists(path) && isDocAdmin(get(path).data);
+    }
+
+    function isGroupOrSubgroupMember(groupId) {
+      let roomPath = /databases/$(database)/documents/chatRooms/$(groupId);
+      let chatPath = /databases/$(database)/documents/chats/$(groupId);
+      return (exists(roomPath) && 'memberIds' in get(roomPath).data && get(roomPath).data.memberIds is list && request.auth.uid in get(roomPath).data.memberIds) ||
+             (exists(chatPath) && get(chatPath).data.type == 'group' && 'memberIds' in get(chatPath).data && get(chatPath).data.memberIds is list && request.auth.uid in get(chatPath).data.memberIds);
+    }
+
+    function canCreateStatusForScope(data) {
+      let scope = ('scopeType' in data && data.scopeType != null) ? data.scopeType : 'personal';
+      return scope == 'personal' ||
+             (scope == 'group' && isGroupOrSubgroupMember(data.targetId)) ||
+             (scope == 'community' && isCommunityAdmin(data.targetId)) ||
+             (scope == 'channel' && isChannelAdmin(data.targetId));
+    }
+
+    function canDeleteStatus(data) {
+      let scope = ('scopeType' in data && data.scopeType != null) ? data.scopeType : 'personal';
+      return request.auth.uid == data.userId ||
+             (scope == 'community' && isCommunityAdmin(data.targetId)) ||
+             (scope == 'channel' && isChannelAdmin(data.targetId));
     }
 
     function isValidChannel(data) {
@@ -503,11 +618,7 @@ service cloud.firestore {
         allow update: if isSignedIn() &&
                          isValidId(chatId) &&
                          isValidId(messageId) &&
-                         request.auth.uid in existing().memberIds &&
-                         incoming().senderId == existing().senderId &&
-                         incoming().chatId == existing().chatId &&
-                         incoming().createdAt == existing().createdAt &&
-                         isValidMessage(incoming());
+                         canUpdateMessage(existing(), incoming());
 
         allow delete: if isSignedIn() &&
                          isValidId(chatId) &&
@@ -603,11 +714,7 @@ service cloud.firestore {
         allow update: if isSignedIn() &&
                          isValidId(roomId) &&
                          isValidId(messageId) &&
-                         request.auth.uid in existing().memberIds &&
-                         incoming().senderId == existing().senderId &&
-                         incoming().chatId == existing().chatId &&
-                         incoming().createdAt == existing().createdAt &&
-                         isValidMessage(incoming());
+                         canUpdateMessage(existing(), incoming());
 
         allow delete: if isSignedIn() &&
                          isValidId(roomId) &&
@@ -616,7 +723,7 @@ service cloud.firestore {
       }
     }
 
-    // 4. Statuses collection (24-hour status updates)
+    // 4. Statuses collection (24-hour personal, group/subgroup, community, and channel status updates)
     match /statuses/{statusId} {
       allow get, list: if isSignedIn();
 
@@ -625,19 +732,19 @@ service cloud.firestore {
                        request.auth.uid == incoming().userId &&
                        incoming().createdAt is timestamp &&
                        incoming().createdAt <= request.time &&
-                       isValidStatus(incoming());
+                       isValidStatus(incoming()) &&
+                       canCreateStatusForScope(incoming());
 
       allow update: if isSignedIn() &&
                        isValidId(statusId) &&
                        isValidStatus(incoming()) &&
-                       incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt &&
+                       !incoming().diff(existing()).affectedKeys().hasAny(['userId', 'createdAt', 'scopeType', 'targetId']) &&
                        (request.auth.uid == existing().userId ||
                         incoming().diff(existing()).affectedKeys().hasOnly(['viewerIds']));
 
       allow delete: if isSignedIn() &&
                        isValidId(statusId) &&
-                       request.auth.uid == existing().userId;
+                       canDeleteStatus(existing());
     }
 
     // 5. Channels collection (Broadcast channels)

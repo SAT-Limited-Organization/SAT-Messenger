@@ -149,7 +149,7 @@ fun AppUpdateCard(
 
             VersionRow(
                 label = stringResource(R.string.settings_installed_version_label),
-                value = "v${updateState.installedVersion} (Build ${BuildConfig.VERSION_CODE})",
+                value = "v${updateState.installedVersion} (${BuildConfig.VERSION_LABEL}, Build ${BuildConfig.VERSION_CODE})",
                 valueColor = MaterialTheme.colorScheme.onSurface,
                 tag = "installed_version_value"
             )

@@ -91,9 +91,11 @@ import com.example.R
 import com.example.data.model.CallSession
 import com.example.data.model.Chat
 import com.example.data.model.Community
+import com.example.data.model.StatusItem
 import com.example.data.model.UserProfile
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.rememberDecodedImageRequest
+import com.example.ui.screens.status.ScopedStatusStrip
 import com.example.ui.theme.SatElectricBlue
 import com.example.ui.theme.SatErrorRed
 import com.example.ui.theme.SatNavyDark
@@ -125,6 +127,10 @@ fun CommunitiesScreen(
     onJoinActiveCall: ((CallSession) -> Unit)? = null,
     onAddCommunitySubgroup: ((Community, String) -> Unit)? = null,
     onUpdateCommunitySettings: ((communityId: String, name: String, description: String?) -> Unit)? = null,
+    statuses: List<StatusItem> = emptyList(),
+    onPostCommunityStatus: ((community: Community, text: String?, mediaUrl: String?, backgroundColor: String?) -> Unit)? = null,
+    onDeleteStatus: (String) -> Unit = {},
+    onMarkStatusViewed: (String) -> Unit = {},
     openCreateDialogSignal: Int = 0,
     modifier: Modifier = Modifier
 ) {
@@ -584,6 +590,24 @@ fun CommunitiesScreen(
                                         }
                                     }
                                 }
+                            }
+
+                            if (isMember) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                ScopedStatusStrip(
+                                    scopeType = StatusItem.STATUS_SCOPE_COMMUNITY,
+                                    targetId = community.id,
+                                    targetName = community.name,
+                                    currentUserId = currentUserId,
+                                    allStatuses = statuses,
+                                    canPost = isCommunityAdmin && onPostCommunityStatus != null,
+                                    isTargetAdmin = isCommunityAdmin,
+                                    onPostStatus = { text, mediaUrl, bgColor ->
+                                        onPostCommunityStatus?.invoke(community, text, mediaUrl, bgColor)
+                                    },
+                                    onDeleteStatus = onDeleteStatus,
+                                    onMarkStatusViewed = onMarkStatusViewed
+                                )
                             }
 
                             Spacer(modifier = Modifier.height(10.dp))

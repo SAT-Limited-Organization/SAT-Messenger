@@ -19,12 +19,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -62,6 +66,7 @@ import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
@@ -114,6 +119,8 @@ import com.example.data.model.PrivacySettings
 import com.example.data.model.UserProfile
 import com.example.data.repository.AppReleaseInfo
 import com.example.data.repository.AppUpdateUiState
+import com.example.data.repository.findSupportedLanguageByCode
+import com.example.ui.screens.ai.LanguageSelectionDialog
 import com.example.ui.components.AvailabilityStatusPill
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.availabilityColor
@@ -181,6 +188,11 @@ fun ProfileScreen(
     onOpenChatThemes: (() -> Unit)? = null,
     onOpenVideoTutorials: (() -> Unit)? = null,
     onOpenTermsOfService: (() -> Unit)? = null,
+    preferredLanguageCode: String = "en",
+    autoTranslateMessages: Boolean = false,
+    onSelectPreferredLanguage: ((String) -> Unit)? = null,
+    onToggleAutoTranslateMessages: ((Boolean) -> Unit)? = null,
+    onOpenLiveTranslation: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
@@ -225,6 +237,7 @@ fun ProfileScreen(
     var showDeleteDialog by remember { mutableStateOf(false) }
 
     Scaffold(
+        contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             TopAppBar(
                 navigationIcon = {
@@ -260,13 +273,19 @@ fun ProfileScreen(
         },
         modifier = modifier
     ) { innerPadding ->
-        LazyColumn(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .padding(horizontal = 20.dp)
-                .testTag("profile_settings_list")
+                .padding(innerPadding),
+            contentAlignment = Alignment.TopCenter
         ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 760.dp)
+                    .padding(horizontal = 20.dp)
+                    .testTag("profile_settings_list")
+            ) {
             item {
                 Spacer(modifier = Modifier.height(16.dp))
 
@@ -1663,7 +1682,135 @@ fun ProfileScreen(
                     onDownloadUpdate = onDownloadUpdate
                 )
 
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(20.dp))
+
+                // Language & Translation Settings Card
+                val selectedLanguage = findSupportedLanguageByCode(preferredLanguageCode)
+                var showLanguagePickerDialog by remember { mutableStateOf(false) }
+
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("profile_language_translation_card")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Translate,
+                                contentDescription = null,
+                                tint = SatElectricBlue,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.language_settings_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = stringResource(R.string.language_settings_subtitle),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        if (onSelectPreferredLanguage != null) {
+                            OutlinedButton(
+                                onClick = { showLanguagePickerDialog = true },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("profile_language_picker_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(text = stringResource(R.string.language_settings_my_language))
+                                    Text(
+                                        text = "${selectedLanguage.displayName} (${selectedLanguage.nativeName})",
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+
+                        if (onToggleAutoTranslateMessages != null) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = stringResource(R.string.language_settings_auto_translate),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.language_settings_auto_translate_desc),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Switch(
+                                    checked = autoTranslateMessages,
+                                    onCheckedChange = onToggleAutoTranslateMessages,
+                                    modifier = Modifier.testTag("profile_auto_translate_switch")
+                                )
+                            }
+                        }
+
+                        if (onOpenLiveTranslation != null) {
+                            Button(
+                                onClick = onOpenLiveTranslation,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("profile_open_live_translation_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Translate,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(text = stringResource(R.string.language_settings_open_live))
+                            }
+                        }
+                    }
+                }
+
+                if (showLanguagePickerDialog && onSelectPreferredLanguage != null) {
+                    LanguageSelectionDialog(
+                        selectedCode = selectedLanguage.code,
+                        onSelect = { code ->
+                            showLanguagePickerDialog = false
+                            onSelectPreferredLanguage(code)
+                        },
+                        onDismiss = { showLanguagePickerDialog = false }
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
 
                 // Help & Documentation
                 OutlinedButton(
@@ -1740,14 +1887,21 @@ fun ProfileScreen(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                Text(
-                    text = "SAT Messenger v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.testTag("profile_app_version_text")
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "SAT Messenger v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("profile_app_version_text")
+                    )
+                    com.example.ui.components.BetaVersionBadge()
+                }
 
                 Spacer(modifier = Modifier.height(24.dp))
+            }
             }
         }
 

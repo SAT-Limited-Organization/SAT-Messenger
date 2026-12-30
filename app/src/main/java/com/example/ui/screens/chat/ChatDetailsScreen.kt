@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Message
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Phone
@@ -58,7 +59,11 @@ import androidx.compose.material.icons.filled.Report
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material3.RadioButton
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -103,9 +108,11 @@ import com.example.audio.formatAudioDuration
 import com.example.data.model.AvailabilityStatus
 import com.example.data.model.Chat
 import com.example.data.model.Message
+import com.example.data.model.StatusItem
 import com.example.data.model.UserProfile
 import com.example.ui.components.AvailabilityStatusPill
 import com.example.ui.components.UserAvatar
+import com.example.ui.screens.status.ScopedStatusStrip
 import com.example.ui.theme.SatElectricBlue
 import com.example.ui.theme.SatErrorRed
 import com.example.ui.theme.SatNavyDark
@@ -141,7 +148,13 @@ fun ChatDetailsScreen(
     onStartVideoCall: (() -> Unit)? = null,
     onSearchMessages: (() -> Unit)? = null,
     onOpenChatTheme: (() -> Unit)? = null,
+    statuses: List<StatusItem> = emptyList(),
+    onPostGroupStatus: ((text: String?, mediaUrl: String?, backgroundColor: String?) -> Unit)? = null,
+    onDeleteStatus: (String) -> Unit = {},
+    onMarkStatusViewed: (String) -> Unit = {},
     initialOpenGroupSettings: Boolean = false,
+    onToggleMute: ((Boolean) -> Unit)? = null,
+    onSetDisappearingTimer: ((Long) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
@@ -209,7 +222,8 @@ fun ChatDetailsScreen(
     val isOnline = otherUser?.isOnline ?: false
     val otherAvailability = otherUser?.resolvedAvailability() ?: AvailabilityStatus.OFFLINE
 
-    var isMuted by remember { mutableStateOf(false) }
+    var isMuted by remember(chat.id, chat.isMuted) { mutableStateOf(chat.isMuted) }
+    var showDisappearingDialog by remember { mutableStateOf(false) }
     var participantSearch by remember { mutableStateOf("") }
     var showClearConfirm by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -502,6 +516,27 @@ fun ChatDetailsScreen(
                             )
                         }
                     }
+                }
+            }
+
+            if (isGroup) {
+                item {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    ScopedStatusStrip(
+                        scopeType = StatusItem.STATUS_SCOPE_GROUP,
+                        targetId = chat.id,
+                        targetName = title,
+                        currentUserId = currentUserId,
+                        allStatuses = statuses,
+                        canPost = chat.memberIds.contains(currentUserId) && onPostGroupStatus != null,
+                        isTargetAdmin = callerCanManageAdmins,
+                        onPostStatus = { text, mediaUrl, bgColor ->
+                            onPostGroupStatus?.invoke(text, mediaUrl, bgColor)
+                        },
+                        onDeleteStatus = onDeleteStatus,
+                        onMarkStatusViewed = onMarkStatusViewed,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
                 }
             }
 
@@ -973,13 +1008,58 @@ fun ChatDetailsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(imageVector = Icons.Default.Notifications, contentDescription = null, tint = SatElectricBlue)
+                            Icon(
+                                imageVector = if (isMuted) Icons.Default.NotificationsOff else Icons.Default.Notifications,
+                                contentDescription = null,
+                                tint = if (isMuted) MaterialTheme.colorScheme.onSurfaceVariant else SatElectricBlue
+                            )
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(text = "Mute Notifications", fontWeight = FontWeight.SemiBold)
-                                Text(text = "Silence alerts for incoming messages", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(text = stringResource(R.string.mute_notifications_title), fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = if (isMuted) stringResource(R.string.chat_muted_status) else "Silence alerts for incoming messages",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
-                            Switch(checked = isMuted, onCheckedChange = { isMuted = it })
+                            Switch(
+                                checked = isMuted,
+                                onCheckedChange = { checked ->
+                                    isMuted = checked
+                                    onToggleMute?.invoke(checked)
+                                },
+                                modifier = Modifier.testTag("details_mute_switch")
+                            )
+                        }
+
+                        if (onSetDisappearingTimer != null) {
+                            val currentTimerLabel = when (chat.disappearingTimerSeconds) {
+                                86400L -> stringResource(R.string.disappearing_24h)
+                                604800L -> stringResource(R.string.disappearing_7d)
+                                7776000L -> stringResource(R.string.disappearing_90d)
+                                else -> stringResource(R.string.disappearing_off)
+                            }
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.15f))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { showDisappearingDialog = true }
+                                    .padding(vertical = 8.dp)
+                                    .testTag("details_disappearing_timer_row")
+                            ) {
+                                Icon(imageVector = Icons.Default.Timer, contentDescription = null, tint = SatTeal)
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(text = stringResource(R.string.disappearing_title), fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        text = currentTimerLabel,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (chat.disappearingTimerSeconds > 0L) SatTeal else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                         }
 
                         if (onOpenChatTheme != null) {
@@ -1159,6 +1239,58 @@ fun ChatDetailsScreen(
                 dismissButton = {
                     TextButton(onClick = { showDeleteConfirm = false }) {
                         Text("Cancel")
+                    }
+                }
+            )
+        }
+
+        if (showDisappearingDialog && onSetDisappearingTimer != null) {
+            val presets = listOf(
+                0L to stringResource(R.string.disappearing_off),
+                86400L to stringResource(R.string.disappearing_24h),
+                604800L to stringResource(R.string.disappearing_7d),
+                7776000L to stringResource(R.string.disappearing_90d)
+            )
+            AlertDialog(
+                onDismissRequest = { showDisappearingDialog = false },
+                title = { Text(stringResource(R.string.disappearing_title)) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = stringResource(R.string.disappearing_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 8.dp)
+                        )
+                        presets.forEach { (seconds, label) ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        showDisappearingDialog = false
+                                        onSetDisappearingTimer(seconds)
+                                    }
+                                    .padding(vertical = 4.dp)
+                                    .testTag("disappearing_option_$seconds")
+                            ) {
+                                RadioButton(
+                                    selected = chat.disappearingTimerSeconds == seconds,
+                                    onClick = {
+                                        showDisappearingDialog = false
+                                        onSetDisappearingTimer(seconds)
+                                    }
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(text = label, style = MaterialTheme.typography.bodyLarge)
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showDisappearingDialog = false }) {
+                        Text("Close")
                     }
                 }
             )

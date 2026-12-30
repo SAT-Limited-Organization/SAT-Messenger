@@ -27,12 +27,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -168,6 +171,7 @@ fun ChatThemeScreen(
 
     Box(modifier = modifier.fillMaxSize()) {
         Scaffold(
+            contentWindowInsets = WindowInsets.safeDrawing,
             topBar = {
                 TopAppBar(
                     navigationIcon = {
@@ -245,13 +249,19 @@ fun ChatThemeScreen(
                 )
             }
         ) { innerPadding ->
-            LazyColumn(
-                contentPadding = PaddingValues(bottom = 28.dp),
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
-                    .testTag("chat_theme_list")
+                    .padding(innerPadding),
+                contentAlignment = Alignment.TopCenter
             ) {
+                LazyColumn(
+                    contentPadding = PaddingValues(bottom = 28.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = 760.dp)
+                        .testTag("chat_theme_list")
+                ) {
                 // Top 3 Action Circles matching reference layout: Chat bubble, Wallpaper, Use AI
                 item(key = "top_quick_actions") {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.14f))
@@ -493,6 +503,7 @@ fun ChatThemeScreen(
                     }
                 }
             }
+            }
         }
 
         // Chat Bubble Color Modal
@@ -515,6 +526,7 @@ fun ChatThemeScreen(
                     tonalElevation = 8.dp,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .widthIn(max = 520.dp)
                         .clickable(enabled = false, onClick = {})
                         .testTag("chat_bubble_picker_dialog")
                 ) {

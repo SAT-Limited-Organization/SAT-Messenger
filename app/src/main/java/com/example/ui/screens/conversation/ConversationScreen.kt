@@ -13,11 +13,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -26,15 +29,19 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Report
@@ -68,6 +75,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -96,18 +104,32 @@ fun ConversationScreen(
     messages: List<Message>,
     directoryUsers: List<UserProfile>,
     replyingTo: Message?,
+    editingMessage: Message? = null,
     onBack: () -> Unit,
     onSendMessage: (text: String, type: String, attachmentUrl: String?) -> Unit,
     onSetReplyingTo: (Message?) -> Unit,
+    onSetEditingMessage: (Message?) -> Unit = {},
+    onEditMessage: (Message, String) -> Unit = { _, _ -> },
     onDeleteMessage: (Message) -> Unit,
     onBlockUser: (String, String) -> Unit,
     onReportUser: (String, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    BackHandler { onBack() }
-
     val context = LocalContext.current
     var inputText by remember { mutableStateOf("") }
+    LaunchedEffect(editingMessage?.id) {
+        if (editingMessage != null) {
+            inputText = editingMessage.text
+        }
+    }
+    BackHandler {
+        if (editingMessage != null) {
+            onSetEditingMessage(null)
+            inputText = ""
+        } else {
+            onBack()
+        }
+    }
     var showMenu by remember { mutableStateOf(false) }
     var showAttachmentMenu by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
@@ -144,6 +166,7 @@ fun ConversationScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             TopAppBar(
                 navigationIcon = {
@@ -222,189 +245,269 @@ fun ConversationScreen(
             )
         },
         bottomBar = {
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface)
-                    .imePadding()
+                    .background(MaterialTheme.colorScheme.surface),
+                contentAlignment = Alignment.Center
             ) {
-                // Reply Preview Bar
-                if (replyingTo != null) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Reply,
-                                contentDescription = null,
-                                tint = SatElectricBlue,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Replying to ${replyingTo.senderName}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = SatElectricBlue
-                                )
-                                Text(
-                                    text = if (replyingTo.deleted) "Deleted message" else replyingTo.text,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            IconButton(onClick = { onSetReplyingTo(null) }) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Cancel reply",
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Input Controls
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .widthIn(max = 880.dp)
+                        .navigationBarsPadding()
+                        .imePadding()
                 ) {
-                    Box {
-                        IconButton(
-                            onClick = { showAttachmentMenu = !showAttachmentMenu },
-                            modifier = Modifier.testTag("attachment_button")
+                    // Edit Preview Bar
+                    if (editingMessage != null) {
+                        Surface(
+                            color = SatElectricBlue.copy(alpha = 0.12f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("editing_message_banner")
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.AttachFile,
-                                contentDescription = "Attach file",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-
-                        DropdownMenu(
-                            expanded = showAttachmentMenu,
-                            onDismissRequest = { showAttachmentMenu = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Share Corporate Photo") },
-                                leadingIcon = {
-                                    Icon(imageVector = Icons.Default.Image, contentDescription = null)
-                                },
-                                onClick = {
-                                    showAttachmentMenu = false
-                                    // Send simulated corporate diagram image
-                                    onSendMessage(
-                                        "Project architecture diagram",
-                                        "image",
-                                        "https://picsum.photos/600/400"
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = null,
+                                    tint = SatElectricBlue,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Editing message",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = SatElectricBlue
+                                    )
+                                    Text(
+                                        text = editingMessage.text,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Share Document") },
-                                leadingIcon = {
-                                    Icon(imageVector = Icons.Default.AttachFile, contentDescription = null)
-                                },
-                                onClick = {
-                                    showAttachmentMenu = false
-                                    onSendMessage(
-                                        "SAT_Quarterly_Strategy_Doc.pdf",
-                                        "file",
-                                        null
+                                IconButton(
+                                    onClick = {
+                                        onSetEditingMessage(null)
+                                        inputText = ""
+                                    },
+                                    modifier = Modifier.testTag("cancel_edit_message_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Cancel edit",
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
-                            )
+                            }
                         }
                     }
 
-                    OutlinedTextField(
-                        value = inputText,
-                        onValueChange = { inputText = it },
-                        placeholder = { Text("Type an enterprise message...") },
-                        maxLines = 4,
-                        shape = RoundedCornerShape(20.dp),
+                    // Reply Preview Bar
+                    if (replyingTo != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Reply,
+                                    contentDescription = null,
+                                    tint = SatElectricBlue,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Replying to ${replyingTo.senderName}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = SatElectricBlue
+                                    )
+                                    Text(
+                                        text = if (replyingTo.deleted) "Deleted message" else replyingTo.text,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                IconButton(onClick = { onSetReplyingTo(null) }) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Cancel reply",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Input Controls
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .testTag("message_input_field")
-                    )
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (editingMessage == null) {
+                            Box {
+                                IconButton(
+                                    onClick = { showAttachmentMenu = !showAttachmentMenu },
+                                    modifier = Modifier.testTag("attachment_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.AttachFile,
+                                        contentDescription = "Attach file",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
 
-                    Spacer(modifier = Modifier.width(8.dp))
+                                DropdownMenu(
+                                    expanded = showAttachmentMenu,
+                                    onDismissRequest = { showAttachmentMenu = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Share Corporate Photo") },
+                                        leadingIcon = {
+                                            Icon(imageVector = Icons.Default.Image, contentDescription = null)
+                                        },
+                                        onClick = {
+                                            showAttachmentMenu = false
+                                            onSendMessage(
+                                                "Project architecture diagram",
+                                                "image",
+                                                "https://picsum.photos/600/400"
+                                            )
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Share Document") },
+                                        leadingIcon = {
+                                            Icon(imageVector = Icons.Default.AttachFile, contentDescription = null)
+                                        },
+                                        onClick = {
+                                            showAttachmentMenu = false
+                                            onSendMessage(
+                                                "SAT_Quarterly_Strategy_Doc.pdf",
+                                                "file",
+                                                null
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        }
 
-                    IconButton(
-                        onClick = {
+                        val submitText: () -> Unit = {
                             if (inputText.isNotBlank()) {
-                                onSendMessage(inputText, "text", null)
+                                val activeEdit = editingMessage
+                                if (activeEdit != null) {
+                                    onEditMessage(activeEdit, inputText)
+                                } else {
+                                    onSendMessage(inputText, "text", null)
+                                }
                                 inputText = ""
                             }
-                        },
-                        enabled = inputText.isNotBlank(),
-                        modifier = Modifier
-                            .size(44.dp)
-                            .background(
-                                if (inputText.isNotBlank()) SatElectricBlue
-                                else MaterialTheme.colorScheme.surfaceVariant,
-                                CircleShape
-                            )
-                            .testTag("send_message_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Send,
-                            contentDescription = "Send",
-                            tint = if (inputText.isNotBlank()) Color.White
-                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                            modifier = Modifier.size(20.dp)
+                        }
+
+                        OutlinedTextField(
+                            value = inputText,
+                            onValueChange = { inputText = it },
+                            placeholder = {
+                                Text(if (editingMessage != null) "Edit message..." else "Type an enterprise message...")
+                            },
+                            maxLines = 4,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { submitText() }),
+                            shape = RoundedCornerShape(20.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("message_input_field")
                         )
+
+                        Spacer(modifier = Modifier.width(8.dp))
+
+                        IconButton(
+                            onClick = submitText,
+                            enabled = inputText.isNotBlank(),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .background(
+                                    if (inputText.isNotBlank()) SatElectricBlue
+                                    else MaterialTheme.colorScheme.surfaceVariant,
+                                    CircleShape
+                                )
+                                .testTag("send_message_button")
+                        ) {
+                            Icon(
+                                imageVector = if (editingMessage != null) Icons.Default.Check else Icons.AutoMirrored.Filled.Send,
+                                contentDescription = if (editingMessage != null) "Save edit" else "Send",
+                                tint = if (inputText.isNotBlank()) Color.White
+                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }
         },
         modifier = modifier
     ) { innerPadding ->
-        LazyColumn(
-            state = listState,
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .padding(horizontal = 12.dp)
+                .padding(innerPadding),
+            contentAlignment = Alignment.TopCenter
         ) {
-            item {
-                Spacer(modifier = Modifier.height(12.dp))
-                SecurityNoticeBanner()
-                Spacer(modifier = Modifier.height(16.dp))
-            }
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 880.dp)
+                    .padding(horizontal = 12.dp)
+            ) {
+                item {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    SecurityNoticeBanner()
+                    Spacer(modifier = Modifier.height(16.dp))
+                }
 
-            items(messages, key = { it.id }) { message ->
-                MessageBubble(
-                    message = message,
-                    isOutgoing = message.senderId == currentUserId,
-                    isGroup = isGroup,
-                    currentUserId = currentUserId,
-                    onReply = { onSetReplyingTo(message) },
-                    onCopy = {
-                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        clipboard.setPrimaryClip(ClipData.newPlainText("Message", message.text))
-                        Toast.makeText(context, "Message copied", Toast.LENGTH_SHORT).show()
-                    },
-                    onDelete = { onDeleteMessage(message) },
-                    onReport = {
-                        onReportUser(message.senderId, message.senderName)
-                    }
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-            }
+                items(messages, key = { it.id }) { message ->
+                    MessageBubble(
+                        message = message,
+                        isOutgoing = message.senderId == currentUserId,
+                        isGroup = isGroup,
+                        currentUserId = currentUserId,
+                        onReply = { onSetReplyingTo(message) },
+                        onCopy = {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            clipboard.setPrimaryClip(ClipData.newPlainText("Message", message.text))
+                            Toast.makeText(context, "Message copied", Toast.LENGTH_SHORT).show()
+                        },
+                        onEdit = { onSetEditingMessage(message) },
+                        onDelete = { onDeleteMessage(message) },
+                        onReport = {
+                            onReportUser(message.senderId, message.senderName)
+                        }
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
 
-            item {
-                Spacer(modifier = Modifier.height(12.dp))
+                item {
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
             }
         }
     }

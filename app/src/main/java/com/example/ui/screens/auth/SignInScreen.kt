@@ -453,13 +453,19 @@ fun SignInScreen(
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                Text(
-                    text = "SAT Messenger v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.testTag("signin_app_version_text")
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "SAT Messenger v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.testTag("signin_app_version_text")
+                    )
+                    com.example.ui.components.BetaVersionBadge()
+                }
             }
         }
     }
@@ -467,7 +473,10 @@ fun SignInScreen(
     if (showInlineManual) {
         Dialog(
             onDismissRequest = { showInlineManual = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
         ) {
             AppManualScreen(
                 onBack = { showInlineManual = false },
@@ -486,7 +495,10 @@ fun SignInScreen(
     if (showInlineTutorials) {
         Dialog(
             onDismissRequest = { showInlineTutorials = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
         ) {
             VideoTutorialsScreen(
                 onBack = { showInlineTutorials = false },
@@ -501,7 +513,10 @@ fun SignInScreen(
     if (showInlineTerms) {
         Dialog(
             onDismissRequest = { showInlineTerms = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
         ) {
             TermsOfServiceScreen(
                 onBack = { showInlineTerms = false },

@@ -24,10 +24,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -70,6 +75,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.notifications.AppNotificationManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import com.example.data.repository.AuthUiState
+import com.example.data.repository.findSupportedLanguageByCode
+import com.example.ui.screens.ai.LiveTranslationScreen
 import com.example.ui.screens.ai.SatLimitedAiScreen
 import com.example.ui.screens.auth.SignInScreen
 import com.example.ui.screens.calls.ActiveCallScreen
@@ -169,6 +176,7 @@ class MainActivity : ComponentActivity() {
                 val blockedUsers by viewModel.blockedUsers.collectAsState()
                 val privacySettings by viewModel.privacySettings.collectAsState()
                 val replyingTo by viewModel.replyingTo.collectAsState()
+                val editingMessage by viewModel.editingMessage.collectAsState()
                 val statuses by viewModel.statuses.collectAsState()
                 val channels by viewModel.channels.collectAsState()
                 val communities by viewModel.communities.collectAsState()
@@ -200,6 +208,18 @@ class MainActivity : ComponentActivity() {
                 val satAiUiState by viewModel.satAiUiState.collectAsState()
                 val satAiMode by viewModel.satAiMode.collectAsState()
                 val satAiWebGroundingEnabled by viewModel.satAiWebGroundingEnabled.collectAsState()
+                val preferredLanguageCode by viewModel.preferredLanguageCode.collectAsState()
+                val autoTranslateMessages by viewModel.autoTranslateMessages.collectAsState()
+                val messageTranslations by viewModel.messageTranslations.collectAsState()
+                val pendingMessages by viewModel.pendingMessages.collectAsState()
+                val chatSummaryState by viewModel.chatSummaryState.collectAsState()
+                val smartReplies by viewModel.smartReplies.collectAsState()
+                val isLoadingSmartReplies by viewModel.isLoadingSmartReplies.collectAsState()
+                val voiceTranscripts by viewModel.voiceTranscripts.collectAsState()
+                val liveTranslationVoiceState by viewModel.liveTranslationVoiceState.collectAsState()
+                val liveLangACode by viewModel.liveLangACode.collectAsState()
+                val liveLangBCode by viewModel.liveLangBCode.collectAsState()
+                val livePhraseTranslationState by viewModel.livePhraseTranslationState.collectAsState()
                 val appUpdateState by viewModel.appUpdateState.collectAsState()
                 val showUpdatePromptDialog by viewModel.showUpdatePromptDialog.collectAsState()
                 val friendRequests by viewModel.friendRequests.collectAsState()
@@ -688,7 +708,15 @@ class MainActivity : ComponentActivity() {
                     val uid = (authState as AuthUiState.Authenticated).user.uid
 
                     Scaffold(
-                        snackbarHost = { SnackbarHost(snackbarHostState) },
+                        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                        snackbarHost = {
+                            SnackbarHost(
+                                hostState = snackbarHostState,
+                                modifier = Modifier
+                                    .navigationBarsPadding()
+                                    .imePadding()
+                            )
+                        },
                         modifier = Modifier.fillMaxSize()
                     ) { innerPadding ->
                         Box(
@@ -713,11 +741,15 @@ class MainActivity : ComponentActivity() {
                                         onDeleteChat = { chatId -> viewModel.deleteChat(chatId) },
                                         onClearChat = { chatId -> viewModel.clearChat(chatId) },
                                         onTogglePinChat = { chatId, isPinned -> viewModel.setChatPinned(chatId, isPinned) },
+                                        onToggleMuteChat = { chatId, isMuted -> viewModel.setChatMuted(chatId, isMuted) },
                                         onProfileClick = { viewModel.navigateTo(ScreenState.PROFILE) },
                                         onNewChatClick = { viewModel.openNewChatDialog() },
                                         onManualClick = { viewModel.navigateTo(ScreenState.MANUAL) },
                                         onPostStatus = { text, mediaUrl, bgColor ->
                                             viewModel.postStatus(text, mediaUrl, bgColor)
+                                        },
+                                        onPostScopedStatus = { text, mediaUrl, bgColor, scopeType, targetId, targetName ->
+                                            viewModel.postStatus(text, mediaUrl, bgColor, scopeType, targetId, targetName)
                                         },
                                         onDeleteStatus = { statusId ->
                                             viewModel.deleteStatus(statusId)
@@ -879,7 +911,11 @@ class MainActivity : ComponentActivity() {
                                         },
                                         onOpenTermsOfService = {
                                             viewModel.openTermsOfService(ScreenState.CHATS)
-                                        }
+                                        },
+                                        onOpenLiveTranslation = {
+                                            viewModel.openLiveTranslation(ScreenState.CHATS)
+                                        },
+                                        satAiLastMessage = satAiMessages.lastOrNull()
                                     )
                                 }
 
@@ -899,6 +935,7 @@ class MainActivity : ComponentActivity() {
                                             messages = messages,
                                             registeredUsers = directoryUsers,
                                             replyingTo = replyingTo,
+                                            editingMessage = editingMessage,
                                             onBack = { viewModel.leaveChat() },
                                             onSendMessage = { text, type, attachmentUrl ->
                                                 viewModel.sendMessage(text, type, attachmentUrl)
@@ -912,6 +949,10 @@ class MainActivity : ComponentActivity() {
                                                 viewModel.openDirectChatWithUser(targetUser)
                                             },
                                             onSetReplyingTo = { viewModel.setReplyingTo(it) },
+                                            onSetEditingMessage = { viewModel.setEditingMessage(it) },
+                                            onEditMessage = { targetMessage, updatedText ->
+                                                viewModel.editMessage(targetMessage, updatedText)
+                                            },
                                             onDeleteMessage = { viewModel.deleteMessage(it) },
                                             onBlockUser = { targetId, targetName ->
                                                 viewModel.blockUser(targetId, targetName)
@@ -983,7 +1024,62 @@ class MainActivity : ComponentActivity() {
                                             messageAnimationStyle = chatMessageAnimationStyle,
                                             onOpenChatTheme = {
                                                 viewModel.openChatThemeEditor(chat.id, ScreenState.CONVERSATION)
-                                            }
+                                            },
+                                            onSendPoll = { question, options, allowMultiple ->
+                                                viewModel.sendPoll(question, options, allowMultiple)
+                                            },
+                                            onVotePoll = { messageId, optionIndex ->
+                                                viewModel.votePoll(messageId, optionIndex)
+                                            },
+                                            onClosePoll = { messageId ->
+                                                viewModel.closePoll(messageId)
+                                            },
+                                            preferredLanguageName = findSupportedLanguageByCode(preferredLanguageCode).displayName,
+                                            autoTranslateEnabled = autoTranslateMessages,
+                                            onToggleAutoTranslate = { enabled ->
+                                                viewModel.setAutoTranslateMessages(enabled)
+                                            },
+                                            messageTranslations = messageTranslations,
+                                            onTranslateMessage = { msg ->
+                                                viewModel.translateMessage(msg)
+                                            },
+                                            onToggleShowOriginalTranslation = { msgId ->
+                                                viewModel.toggleShowOriginalTranslation(msgId)
+                                            },
+                                            onOpenLiveTranslation = {
+                                                viewModel.openLiveTranslation(ScreenState.CONVERSATION)
+                                            },
+                                            statuses = statuses,
+                                            onPostGroupStatus = if (chat.type == "group") {
+                                                { text, mediaUrl, bgColor ->
+                                                    viewModel.postStatus(
+                                                        text = text,
+                                                        mediaUrl = mediaUrl,
+                                                        backgroundColor = bgColor,
+                                                        scopeType = com.example.data.model.StatusItem.STATUS_SCOPE_GROUP,
+                                                        targetId = chat.id,
+                                                        targetName = chat.name?.takeIf { it.isNotBlank() } ?: "Group Room"
+                                                    )
+                                                }
+                                            } else null,
+                                            onDeleteStatus = { statusId -> viewModel.deleteStatus(statusId) },
+                                            onMarkStatusViewed = { statusId -> viewModel.markStatusViewed(statusId) },
+                                            readReceiptsEnabled = privacySettings.readReceipts,
+                                            onToggleMuteChat = { isMuted -> viewModel.setChatMuted(chat.id, isMuted) },
+                                            onSetDisappearingTimer = { seconds -> viewModel.setDisappearingTimer(chat.id, seconds) },
+                                            onPinMessage = { msg -> viewModel.pinMessage(chat.id, msg) },
+                                            onUnpinMessage = { viewModel.unpinMessage(chat.id) },
+                                            pendingMessages = pendingMessages,
+                                            onRetryPendingMessage = { localId -> viewModel.retryPendingMessage(localId) },
+                                            onRemovePendingMessage = { localId -> viewModel.removePendingMessage(localId) },
+                                            chatSummaryState = chatSummaryState,
+                                            onSummarizeChat = { unreadOnly -> viewModel.summarizeActiveChat(unreadOnly) },
+                                            onDismissChatSummary = { viewModel.clearChatSummary() },
+                                            smartReplies = smartReplies,
+                                            isLoadingSmartReplies = isLoadingSmartReplies,
+                                            onDismissSmartReplies = { viewModel.dismissSmartReplies() },
+                                            voiceTranscripts = voiceTranscripts,
+                                            onTranscribeAudio = { msg -> viewModel.transcribeVoiceMessage(msg) }
                                         )
                                     } ?: run {
                                         viewModel.navigateTo(ScreenState.CHATS)
@@ -1077,6 +1173,17 @@ class MainActivity : ComponentActivity() {
                                          },
                                          onOpenTermsOfService = {
                                              viewModel.openTermsOfService(ScreenState.PROFILE)
+                                         },
+                                         preferredLanguageCode = preferredLanguageCode,
+                                         autoTranslateMessages = autoTranslateMessages,
+                                         onSelectPreferredLanguage = { code ->
+                                             viewModel.setPreferredLanguageCode(code)
+                                         },
+                                         onToggleAutoTranslateMessages = { enabled ->
+                                             viewModel.setAutoTranslateMessages(enabled)
+                                         },
+                                         onOpenLiveTranslation = {
+                                             viewModel.openLiveTranslation(ScreenState.PROFILE)
                                          }
                                      )
                                  }
@@ -1121,7 +1228,33 @@ class MainActivity : ComponentActivity() {
                                         onToggleWebGrounding = { enabled -> viewModel.setSatAiWebGrounding(enabled) },
                                         onClearConversation = { viewModel.clearSatAiConversation() },
                                         onDismissError = { viewModel.dismissSatAiError() },
-                                        onRetryLastPrompt = { viewModel.retryLastSatAiPrompt() }
+                                        onRetryLastPrompt = { viewModel.retryLastSatAiPrompt() },
+                                        onCancelGeneration = { viewModel.cancelSatAiGeneration() },
+                                        onRegenerateResponse = { messageId ->
+                                            viewModel.regenerateSatAiResponse(messageId)
+                                        },
+                                        onEditPrompt = { messageId, newPrompt ->
+                                            viewModel.editSatAiPrompt(messageId, newPrompt)
+                                        },
+                                        onOpenLiveTranslation = {
+                                            viewModel.openLiveTranslation(ScreenState.SAT_AI)
+                                        }
+                                    )
+                                }
+
+                                ScreenState.LIVE_TRANSLATION -> {
+                                    LiveTranslationScreen(
+                                        languageACode = liveLangACode,
+                                        languageBCode = liveLangBCode,
+                                        voiceState = liveTranslationVoiceState,
+                                        phraseState = livePhraseTranslationState,
+                                        onSelectLanguageA = { code -> viewModel.setLiveLanguageA(code) },
+                                        onSelectLanguageB = { code -> viewModel.setLiveLanguageB(code) },
+                                        onSwapLanguages = { viewModel.swapLiveTranslationLanguages() },
+                                        onStartVoiceSession = { viewModel.startLiveTranslationSession() },
+                                        onStopVoiceSession = { viewModel.stopLiveTranslationSession() },
+                                        onTranslatePhrase = { phrase -> viewModel.translateLivePhrase(phrase) },
+                                        onBack = { viewModel.closeLiveTranslation() }
                                     )
                                 }
 
@@ -1266,7 +1399,20 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onReact = { postId, reactions, emoji ->
                                         viewModel.reactToChannelPost(postId, reactions, emoji)
-                                    }
+                                    },
+                                    statuses = statuses,
+                                    onPostChannelStatus = { text, mediaUrl, bgColor ->
+                                        viewModel.postStatus(
+                                            text = text,
+                                            mediaUrl = mediaUrl,
+                                            backgroundColor = bgColor,
+                                            scopeType = com.example.data.model.StatusItem.STATUS_SCOPE_CHANNEL,
+                                            targetId = channel.id,
+                                            targetName = channel.name
+                                        )
+                                    },
+                                    onDeleteStatus = { statusId -> viewModel.deleteStatus(statusId) },
+                                    onMarkStatusViewed = { statusId -> viewModel.markStatusViewed(statusId) }
                                 )
                             }
 
@@ -1358,6 +1504,8 @@ class MainActivity : ComponentActivity() {
                                 exit = slideOutVertically(targetOffsetY = { -it }),
                                 modifier = Modifier
                                     .align(Alignment.TopCenter)
+                                    .statusBarsPadding()
+                                    .widthIn(max = 560.dp)
                                     .padding(horizontal = 12.dp, vertical = 8.dp)
                             ) {
                                 inAppNotification?.let { notif ->
